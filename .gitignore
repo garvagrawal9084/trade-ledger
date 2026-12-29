@@ -32,6 +32,10 @@ yarn-error.*
 
 # local env files
 .env*.local
+/atlas-credentials.env
+/backend/.env
+/backend/.env.*
+!/backend/.env.example
 
 # typescript
 *.tsbuildinfo
