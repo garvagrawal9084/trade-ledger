@@ -1,15 +1,24 @@
 import mongoose from "mongoose";
 
+export class DatabaseConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DatabaseConfigError";
+  }
+}
+
 export async function connectDatabase() {
   const uri = process.env.MONGODB_URI;
   const databaseName = process.env.MONGODB_DB_NAME;
 
   if (!uri || !/^mongodb(?:\+srv)?:\/\//.test(uri)) {
-    throw new Error("MONGODB_URI must contain a MongoDB connection string.");
+    throw new DatabaseConfigError(
+      "MONGODB_URI must contain a MongoDB connection string.",
+    );
   }
 
   if (!databaseName) {
-    throw new Error("MONGODB_DB_NAME must be configured.");
+    throw new DatabaseConfigError("MONGODB_DB_NAME must be configured.");
   }
 
   return mongoose.connect(uri, {

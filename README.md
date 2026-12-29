@@ -1,329 +1,294 @@
-<div align="center">
+# TradeLedger
 
-# Trade Ledger
+**Manage purchases. Track sales. Simplify business.**
 
-### Purchase, sales & distribution management
+TradeLedger is a mobile-first business management application designed to streamline daily product purchases, delivery-driver sales, product returns, payment records, invoicing, and business analytics. It helps businesses maintain accurate transaction history, monitor daily performance, and generate printable reports from a single mobile application.
 
-A mobile-first business application for managing supplier purchases, delivery-driver sales, product returns, payments, and financial reports.
+![React Native](https://img.shields.io/badge/React_Native-20232A?style=flat-square&logo=react&logoColor=61DAFB)
+![Expo](https://img.shields.io/badge/Expo-000020?style=flat-square&logo=expo&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![MongoDB Atlas](https://img.shields.io/badge/MongoDB_Atlas-00684A?style=flat-square&logo=mongodb&logoColor=white)
 
-![Development status](https://img.shields.io/badge/Status-In%20Development-f59e0b?style=flat-square)
-![Android](https://img.shields.io/badge/Android-34A853?style=flat-square&logo=android&logoColor=white)
-![iOS](https://img.shields.io/badge/iOS-111827?style=flat-square&logo=apple&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-2563eb?style=flat-square)
+> **Project status:** Planned / under development. The features and architecture below describe the intended application.
 
-![Expo](https://img.shields.io/badge/Expo-SDK%2058-171717?style=flat-square&logo=expo&logoColor=white)
-![React Native](https://img.shields.io/badge/React%20Native-0.88-087EA4?style=flat-square&logo=react&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![NativeWind](https://img.shields.io/badge/NativeWind-4.2-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
+## Overview
 
-[About](#about) ·
-[Features](#features) ·
-[Business workflow](#business-workflow) ·
-[Architecture](#architecture) ·
-[Getting started](#getting-started) ·
-[Roadmap](#roadmap)
+TradeLedger is built around three daily operations:
 
-</div>
+1. **Purchases:** Record products received from suppliers, including quantities, prices, company discounts (LESS), damaged products, and invoice totals.
+2. **Sales:** Assign different products to delivery drivers each day, record products returned, and calculate actual sales.
+3. **Daily reporting:** Review purchases, sales, payments, and driver performance with date-wise summaries, historical analytics, and printable documents.
 
----
+Products and drivers are created once and reused across daily transactions. Historical records retain the original transaction prices and discounts, even when master catalog prices change.
 
-## About
+## Planned Features
 
-Trade Ledger is designed for distributors and businesses that purchase products from suppliers and distribute them through delivery drivers.
+### Product Management
 
-In this type of business, the same products are purchased repeatedly, but the quantities, prices, supplier discounts, and damaged goods can change every day. Each driver receives a different set of products, and their actual sales can only be established after the remaining products are returned.
+- Reusable product catalog with configurable purchase and sale prices.
+- Editable company discounts and default product details.
+- Search and selection of products during daily transactions.
+- Historical price snapshots to preserve past financial records.
 
-Trade Ledger brings these operations into a single daily workflow. A business can maintain a reusable product catalog, record supplier invoices, track separate payments, reconcile driver sales, and review historical records from any business date.
+### Purchase Management
 
-The application is intended for business owners, billing operators, dispatch managers, and anyone responsible for daily purchase and sales records.
+- Record daily purchases from suppliers.
+- Track quantities, product prices, company discounts, and damaged units.
+- Calculate line totals and purchase invoice totals.
+- Create and retrieve date-wise purchase records.
+- Generate printable purchase invoices.
 
-> [!NOTE]
-> The project is in active development. The mobile application foundation is ready, and the business modules, backend, and persistent records described here are planned.
+### Payment Management
 
-## Features
+- Record supplier payments independently of purchases.
+- Generate a unique payment receipt for each new payment.
+- Link payments to relevant purchase invoices.
+- Track paid amounts and outstanding balances, including partial payments when supported.
 
-| Module | What it will provide |
-| :--- | :--- |
-| 📦 **Product catalog** | Reusable products with purchase and sale prices, units, default supplier discounts, and active status. |
-| 🧾 **Purchases & invoices** | Daily supplier invoices with product quantities, editable prices, damaged goods, company LESS, and purchase history. |
-| 💳 **Payments & receipts** | Separate supplier payments with unique receipt references, invoice allocations, and outstanding balances. |
-| 🚚 **Delivery drivers** | A reusable driver directory with daily product assignments and driver-wise transaction history. |
-| 🔄 **Dispatch & returns** | Product dispatch records, return reconciliation, confirmed quantities sold, and finalized driver sales. |
-| 📊 **Business dashboard** | Date-wise purchases, discounts, damage deductions, sales, pending dispatches, and payments. |
-| 📈 **Analytics** | Historical trends with date-range, supplier, product, and driver filters. |
-| 🖨️ **Printing & PDF** | Printable purchase invoices, payment receipts, driver statements, and individual or combined business reports. |
+### Delivery Driver & Sales Management
 
-### Planned application navigation
+- Add and manage delivery drivers.
+- Assign different products and quantities to each driver daily.
+- Record product dispatches, returns, and finalized sales.
+- Calculate gross dispatch value, return value, and net sales.
+- Generate driver-wise sales statements and view historical settlements.
 
-| 🏠 Home | 🧾 Purchases | 🚚 Sales | 📊 Analytics | ⚙️ Settings |
-| :--- | :--- | :--- | :--- | :--- |
-| Daily overview | Product catalog | Driver directory | Daily reports | Business details |
-| Date selector | Purchase entry | Product dispatch | Historical trends | Master data |
-| Quick actions | Invoice history | Returns | Product reports | Printing settings |
-| Business totals | Payments | Driver settlements | Driver reports | Preferences |
+### Dashboard & Analytics
 
-The interface will be designed for fast daily bookkeeping, with searchable product selectors, numeric input, readable financial totals, clear transaction statuses, and accessible mobile controls.
+- Daily purchase, sales, and payment summaries.
+- Product-wise and driver-wise performance reports.
+- Trends across daily, weekly, monthly, and custom date ranges.
+- Discount, damage, and product-return analysis.
+- Separate pending dispatches from confirmed sales.
 
-## Business workflow
+### Printing & Export
 
-```mermaid
-flowchart TD
-    A["Product catalog"] --> B["Supplier purchases"]
-    A --> C["Driver dispatch"]
-    B --> D["Purchase invoices"]
-    D --> E["Supplier payments"]
-    C --> F["Product returns"]
-    F --> G["Finalized sales"]
-    D --> H["Daily dashboard"]
-    E --> H
-    G --> H
-    H --> I["Reports & historical analytics"]
-    I --> J["Print / PDF"]
-```
+- Purchase invoices.
+- Payment receipts.
+- Individual driver sales statements.
+- Daily purchase reports.
+- Daily sales reports.
+- Combined business summaries.
+- PDF preview, native printing, and PDF sharing.
 
-### Purchasing products
+## Technology Stack
 
-1. Select the business date and supplier.
-2. Choose the products purchased from the master catalog.
-3. Enter the purchased quantity, unit price, damaged units, and applicable discount (LESS).
-4. Review the calculated amounts and save a new purchase invoice.
-5. Print, share, or retrieve the invoice from purchase history.
+| Layer | Technology |
+| --- | --- |
+| Mobile application | React Native, Expo |
+| Programming language | TypeScript |
+| Navigation | Expo Router |
+| Styling | NativeWind (Tailwind CSS) |
+| Client state | Zustand |
+| Backend | Node.js, Express |
+| Database | MongoDB Atlas |
+| ODM | Mongoose |
+| API | REST API |
+| Analytics | MongoDB Aggregation Pipeline |
+| Printing | Expo Print |
+| PDF sharing | Expo Sharing |
 
-Multiple invoices can be maintained for the same business date. Every saved invoice preserves the actual values used during that purchase.
-
-### Recording supplier payments
-
-Payments are independent transactions linked to supplier invoices according to the agreed allocation policy. Each payment has its own date, amount, and receipt number. This allows the business to review paid amounts, payment history, and outstanding purchase balances.
-
-### Managing drivers and sales
-
-1. Select a driver and the business date.
-2. Assign products with their dispatched quantities and sale prices.
-3. Save the dispatch record.
-4. Record unsold quantities when the driver returns.
-5. Confirm the returns, calculate actual sales, and finalize the settlement.
-6. Generate the driver's sales statement.
-
-Drivers can carry different products and quantities each day. Dispatches remain pending until the actual returns are confirmed.
-
-## Financial calculations
-
-### Purchase example
-
-An illustrative purchase of 100 units at ₹50 per unit, with two damaged units credited by the supplier and a 10% discount on the eligible subtotal.
-
-| Description | Amount |
-| :--- | ---: |
-| Gross purchase | ₹5,000 |
-| Damage credit | −₹100 |
-| Eligible subtotal | ₹4,900 |
-| Company LESS (10%) | −₹490 |
-| **Net purchase amount** | **₹4,410** |
-
-Discount modes, damage credits, eligible quantities, and rounding will follow the confirmed business policy.
-
-### Sales example
-
-A driver receives 50 units at ₹20 each and returns 8 unsold units.
-
-| Description | Quantity | Amount |
-| :--- | ---: | ---: |
-| Dispatched products | 50 | ₹1,000 |
-| Returned products | 8 | ₹160 |
-| **Actual sales** | **42** | **₹840** |
-
-```text
-Sold quantity = Dispatched quantity − Returned quantity
-Net sales     = Sold quantity × Recorded sale unit price
-```
-
-### Financial record integrity
-
-The planned transaction model prioritizes accurate, reproducible financial records.
-
-- Preserve the historical product names, prices, discounts, quantities, and driver details on each saved record.
-- Maintain independent business dates and unique references for purchases, payments, and dispatches.
-- Use exact minor-unit money (such as paise), consistent rounding, and authoritative server-side calculations.
-- Validate amounts, discounts, damaged quantities, and product returns.
-- Prevent duplicate records when users retry or submit transactions repeatedly.
-- Retain traceable corrections and provide access to historical transactions.
-
-The proposed business defaults are INR (₹) and the Asia/Kolkata timezone.
-
-## Reports & analytics
-
-Reports will be generated from saved transactions for the selected business date or date range.
-
-| Report | Key information |
-| :--- | :--- |
-| Purchase report | Supplier invoices, purchased quantities, damaged goods, discounts, and net purchase totals |
-| Sales report | Driver dispatches, confirmed returns, quantities sold, and net sales |
-| Payment history | Receipt references, payment amounts, invoice allocations, and balances |
-| Daily business summary | Purchases, finalized sales, payments, and pending driver settlements |
-| Product analytics | Purchase quantities, sales volumes, returns, damages, and discounts by product |
-| Driver analytics | Driver-wise quantities dispatched, returned, sold, and sales values |
-| Historical trends | Daily, weekly, monthly, and custom date-range comparisons |
-
-### Documents & printing
-
-The application will support previewing, printing, and sharing PDFs of saved purchase invoices, payment receipts, driver statements, and business reports.
-
-Documents will contain the business details, unique record numbers, relevant dates, itemized product quantities, prices, deductions, and totals. Reprinting will preserve the original transaction reference.
-
-## Technology stack
-
-### Mobile application
-
-| Technology | Responsibility |
-| :--- | :--- |
-| React Native 0.88 / React 19 | Cross-platform mobile interface |
-| Expo SDK 58 | Application runtime and platform tooling |
-| TypeScript 6 | Strictly typed application code |
-| Expo Router | File-based navigation and typed routes |
-| Expo UI | Native interface components |
-| NativeWind 4.2 / Tailwind CSS 3.4 | Consistent utility-based styling |
-| Reanimated 4 / Gesture Handler 3 | Animations and gesture interactions |
-| ESLint 9 | Static code analysis |
-
-### Proposed backend & additional libraries
-
-| Technology | Planned responsibility |
-| :--- | :--- |
-| Node.js, Express & TypeScript | REST API and backend business services |
-| MongoDB & Mongoose | Persistent transaction and master data |
-| Zustand | Shared client state and preferences |
-| Expo Print & Expo Sharing | PDF generation, printing, and document sharing |
-
-The proposed stack and additional dependencies remain subject to confirmation.
-
-## Architecture
-
-The planned architecture separates the mobile user interface from backend business logic and persistent financial records.
+## System Architecture
 
 ```mermaid
 flowchart LR
-    A["Mobile app"] --> B["Features & services"]
-    B --> C["REST API"]
-    C --> D["Business logic & validation"]
-    D --> E[("Database")]
+    A["React Native / Expo"] --> B["REST API"]
+    B --> C["Express + TypeScript"]
+    C --> D["Business Services"]
+    D --> E["Mongoose"]
+    E --> F[("MongoDB Atlas")]
+    D --> G["Reporting & Analytics"]
+    G --> B
+    A --> H["PDF / Native Printing"]
 ```
 
-The mobile application will manage navigation, forms, transaction previews, and report presentation. The backend will handle validation, financial calculations, transaction persistence, document numbering, and reporting queries.
+The mobile application communicates with a centralized backend through REST APIs. MongoDB Atlas acts as the persistent source of truth, while backend services validate transactions, calculate financial totals, and generate aggregated reports.
 
-### Proposed data model
+Database credentials remain on the backend and are never exposed to the mobile application.
 
-| Entity | Responsibility |
-| :--- | :--- |
-| Products | Reusable product catalog and default pricing |
-| Suppliers | Supplier identity and related purchase records |
-| Drivers | Delivery driver directory |
-| Purchases | Individual invoices and historical product line details |
-| Payments | Receipts and purchase invoice allocations |
-| Driver sales | Dispatch, return, and sales settlement records |
-| Counters | Unique document number allocation, if needed |
-| Audit logs | Traceable financial record corrections |
+## Database Design
 
-The backend will be designed around validated inputs, protected credentials, consistent transaction writes, and clear error handling. Authentication, offline operation, and synchronization depend on the confirmed business requirements.
+MongoDB Atlas is used to store reusable master data and independent transactional documents. Purchase invoices and driver sales contain embedded arrays of product lines, allowing each transaction to contain a different set of products.
 
-## Getting started
+| Collection | Purpose |
+| --- | --- |
+| `products` | Product catalog, unit prices, and default discounts |
+| `suppliers` | Company and supplier details |
+| `drivers` | Delivery driver information |
+| `purchases` | Date-wise purchase invoices and product line items |
+| `payments` | Individual payments and invoice allocations |
+| `driverSales` | Driver-wise dispatches, returns, and sales |
+| `counters` | Document number sequences, if required |
+| `auditLogs` | Financial record corrections and audit history |
 
-### Requirements
-
-- Node.js 24 (24.3.0 or later)
-- npm and Git
-- A physical mobile device, an iOS simulator (macOS), or an Android emulator
-
-### Installation
-
-```bash
-git clone https://github.com/garvagrawal9084/trade-ledger.git
-cd trade-ledger
-npm ci
-npm start
+```mermaid
+flowchart TD
+    P[Products] --> PU[Purchase Invoices]
+    P --> DS[Driver Sales]
+    S[Suppliers] --> PU
+    S --> PY[Payments]
+    PU --> PY
+    DR[Delivery Drivers] --> DS
+    PU --> R[Reports and Analytics]
+    PY --> R
+    DS --> R
 ```
 
-Follow the terminal instructions to open the application on a mobile device or simulator. Expo Go or a compatible development build can be used as appropriate.
+### Data Integrity
 
-### Available commands
+- Stable IDs link transactions to products, suppliers, and drivers.
+- Purchase and sale documents retain historical names, prices, and discount snapshots.
+- Unique indexes prevent duplicate invoice, receipt, and dispatch numbers.
+- Server-side validation prevents invalid quantities, returns, and financial amounts.
+- Monetary values use integer minor units or exact decimal arithmetic.
+- Atomic writes and multi-document transactions protect operations that must remain consistent.
+- Reports aggregate stored transactions without altering historical data.
 
-| Command | Description |
-| :--- | :--- |
-| `npm start` | Start the development server |
-| `npm run android` | Launch the Android app |
-| `npm run ios` | Launch the iOS app |
-| `npm run web` | Start the web development server |
-| `npm run lint` | Check code quality with ESLint |
-| `npx tsc --noEmit` | Run TypeScript checks |
+## Business Workflow
 
-The current mobile app is configured as Billing and runs without a backend connection or environment variables.
+### Purchase
 
-## Project structure
+```mermaid
+flowchart LR
+    A[Select products] --> B[Enter quantity and price]
+    B --> C[Apply LESS and damage policy]
+    C --> D[Review totals]
+    D --> E[Save invoice]
+    E --> F[Print or share]
+```
+
+Each new purchase is saved independently under its business date. Existing products are reused rather than recreated every day.
+
+The company discount and damage deduction follow the agreed supplier billing policy; damaged quantities do not automatically reduce the amount payable.
+
+### Driver Sales
+
+```mermaid
+flowchart LR
+    A[Select driver] --> B[Dispatch products]
+    B --> C[Record returns]
+    C --> D[Calculate net sales]
+    D --> E[Finalize settlement]
+    E --> F[Generate report]
+```
+
+Once returns are confirmed:
 
 ```text
-trade-ledger/
-├── src/
-│   ├── app/
-│   │   ├── _layout.tsx      # Root navigation layout
-│   │   └── index.tsx        # Initial home screen
-│   └── global.css          # Shared styles
-├── assets/                 # Application icons and splash screen
+Sold Quantity = Dispatched Quantity - Returned Quantity
+
+Gross Dispatch Value = Dispatched Quantity × Sale Unit Price
+
+Return Value = Returned Quantity × Sale Unit Price
+
+Net Sales = Gross Dispatch Value - Return Value
+```
+
+For example, if a driver receives 50 units at ₹20 per unit and returns 8 units:
+
+| Metric | Amount |
+| --- | ---: |
+| Dispatched quantity | 50 |
+| Returned quantity | 8 |
+| Sold quantity | 42 |
+| Gross dispatch value | ₹1,000 |
+| Return value | ₹160 |
+| Net sales | ₹840 |
+
+Pending dispatches are not counted as confirmed sales until their returns are reconciled. Net sales represent sales value, not necessarily cash collected or profit.
+
+## Proposed Project Structure
+
+```text
+TradeLedger/
+├── mobile/
+│   ├── app/                  # Expo Router screens
+│   ├── components/           # Reusable UI components
+│   ├── features/
+│   │   ├── products/
+│   │   ├── purchases/
+│   │   ├── payments/
+│   │   ├── drivers/
+│   │   ├── sales/
+│   │   ├── dashboard/
+│   │   ├── analytics/
+│   │   └── printing/
+│   ├── services/             # API client and storage
+│   ├── stores/               # Zustand state
+│   ├── utils/
+│   ├── assets/
+│   └── types/
+├── backend/
+│   ├── src/
+│   │   ├── config/
+│   │   ├── models/
+│   │   ├── routes/
+│   │   ├── controllers/
+│   │   ├── services/
+│   │   ├── validators/
+│   │   ├── middleware/
+│   │   └── utils/
+│   └── tests/
 ├── docs/
-│   ├── DEVELOPMENT.md      # Technical decisions and development notes
-│   └── CHANGELOG.md        # Project changes
-├── learning/               # Technology and implementation guides
-├── app.json                # Application configuration
-├── tailwind.config.js      # Styling configuration
-├── babel.config.js         # JavaScript and JSX transforms
-├── metro.config.js         # Application bundler configuration
-├── eslint.config.js        # Code quality configuration
-├── tsconfig.json           # TypeScript configuration
-├── package.json            # Dependencies and scripts
+├── learning/
+├── AGENTS.md
 └── README.md
 ```
 
-Application code resides in `src/`. Screens and navigation layouts are organized under `src/app/`, with shared feature code, components, hooks, and services kept outside the route directory.
+## Getting Started
 
-## Roadmap
+The project is currently in the planning/development stage. Installation commands and environment configuration will be finalized alongside implementation.
 
-| Milestone | Status |
-| :--- | :--- |
-| Application foundation, navigation, and styling | ✅ Complete |
-| TypeScript and ESLint configuration | ✅ Complete |
-| Business rules and backend setup | 📋 Planned |
-| Product catalog and supplier management | 📋 Planned |
-| Purchase entry and invoice history | 📋 Planned |
-| Payment management and receipts | 📋 Planned |
-| Driver management and dispatch | 📋 Planned |
-| Returns and finalized sales | 📋 Planned |
-| Daily dashboard and historical analytics | 📋 Planned |
-| Printing, PDF export, and release testing | 📋 Planned |
+### Development prerequisites
 
-### Decisions to confirm before implementation
+- Node.js and npm
+- Expo-compatible development environment
+- MongoDB Atlas account and database cluster
+- Android emulator, iOS simulator, or compatible physical device
 
-- Supplier discount rules, damage handling, pricing precision, and rounding.
-- Payment allocations, partial payments, and receipt numbering.
-- Driver settlement frequency and multiple supplier invoices per day.
-- Backend choice, authentication, device synchronization, and offline requirements.
-- Tax requirements and printing formats.
+### Planned environment configuration
 
-## Documentation
+The backend will require a MongoDB Atlas connection string. Keep actual credentials in a local, untracked environment file or a deployment secret manager.
 
-| Resource | Description |
-| :--- | :--- |
-| [Product specification](src/app/agent.md) | Detailed business requirements and planned workflows |
-| [Development guide](docs/DEVELOPMENT.md) | Implementation notes and technical decisions |
-| [Changelog](docs/CHANGELOG.md) | Project updates |
-| [Learning guides](learning/) | Technical concepts and implementation references |
-| [Expo documentation](https://docs.expo.dev/) | Application framework reference |
-| [NativeWind documentation](https://www.nativewind.dev/docs) | Styling reference |
+```dotenv
+# backend/.env.example
+PORT=5000
+MONGODB_URI=
+```
 
-## License
+```dotenv
+# mobile/.env.example
+EXPO_PUBLIC_API_URL=
+```
 
-Trade Ledger is distributed under the [MIT License](LICENSE).
+The public API URL is suitable for the mobile app; the MongoDB Atlas URI is not. Never put database credentials in an `EXPO_PUBLIC_*` variable or commit real secrets to Git.
+
+## Development Roadmap
+
+- [ ] Initialize mobile and backend projects
+- [ ] Configure MongoDB Atlas and Mongoose
+- [ ] Implement product and supplier management
+- [ ] Implement daily purchase records and invoice calculations
+- [ ] Implement payment records and printable receipts
+- [ ] Implement driver management and daily product dispatch
+- [ ] Implement returns and sales settlement
+- [ ] Build daily business dashboard
+- [ ] Build purchase, sales, and combined reports
+- [ ] Implement historical analytics
+- [ ] Add PDF printing and sharing
+- [ ] Test financial calculations, data integrity, and mobile workflows
+
+## Development Principles
+
+TradeLedger prioritizes reusable data models, accurate financial calculations, clean architecture, secure API access, and a simple mobile user experience. Project-specific coding guidelines, business rules, documentation practices, and acceptance criteria are maintained in [AGENTS.md](./AGENTS.md).
+
+## Author
+
+**Garv Agrawal**
+
+[GitHub](https://github.com/garvagrawal9084) · [LinkedIn](https://www.linkedin.com/in/garv-agrawal-b11a14318/)
 
 ---
 
-<div align="center">
-  <strong>Trade Ledger</strong><br>
-  Purchase, sales, and distribution management for everyday business operations.
-</div>
+**TradeLedger — Simplifying daily business management, one transaction at a time.**

@@ -1,4 +1,8 @@
-import { connectDatabase, disconnectDatabase } from "../config/database.ts";
+import {
+  connectDatabase,
+  DatabaseConfigError,
+  disconnectDatabase,
+} from "../config/database.ts";
 
 async function checkDatabase() {
   try {
@@ -13,11 +17,19 @@ async function checkDatabase() {
     console.log("MongoDB connected successfully. Ping passed.");
   } catch (error) {
     // Connection errors may include credential or network details.
-    const errorName = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[database] Connection check failed (${errorName}).`);
+    const detail =
+      error instanceof DatabaseConfigError
+        ? error.message
+        : `Connection check failed (${error instanceof Error ? error.name : "UnknownError"}).`;
+    console.error(`[database] ${detail}`);
     process.exitCode = 1;
   } finally {
-    await disconnectDatabase();
+    try {
+      await disconnectDatabase();
+    } catch {
+      console.error("[database] Failed to close the connection.");
+      process.exitCode = 1;
+    }
   }
 }
 

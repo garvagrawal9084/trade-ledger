@@ -8,6 +8,7 @@
 - Shared global stylesheet and a NativeWind-styled home screen.
 - Development documentation and learning guides for the styling setup.
 - Standard Expo ESLint configuration for validating source files.
+- Separate TypeScript backend foundation with private MongoDB Atlas environment configuration, Mongoose connection handling and a database ping command.
 
 ### Fixed
 

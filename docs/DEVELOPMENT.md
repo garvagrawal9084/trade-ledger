@@ -23,3 +23,29 @@ The project also has the standard Expo ESLint configuration, generated during th
 
 - [NativeWind v4 installation](https://www.nativewind.dev/docs/getting-started/installation)
 - [Expo Tailwind CSS guide](https://docs.expo.dev/guides/tailwind/)
+
+## MongoDB Atlas database connection
+
+The project uses MongoDB Atlas Free as its cloud database. The separate Node.js backend uses Mongoose to connect to Atlas. The Expo application will call the backend when the business APIs are implemented.
+
+The backend reads its credentials from `backend/.env`. A safe template is available at `backend/.env.example`.
+
+- `MONGODB_URI` contains the database connection string.
+- `MONGODB_DB_NAME` selects the application database. The default development name in the template is `billing_dev`.
+
+From the `backend/` directory, install the backend dependencies and verify the connection:
+
+```sh
+npm ci
+npm run db:check
+npm run typecheck
+```
+
+The connection check opens a Mongoose connection, sends a MongoDB `ping` command and closes the connection. It does not insert business records or create collections. A failed connection produces an error exit code and a sanitized log entry.
+
+The actual environment file and the downloaded Atlas credentials file are excluded from Git. Credentials belong only in the backend environment. Production backend hosting, backups, schemas and business APIs are subsequent implementation steps.
+
+### References
+
+- [MongoDB Atlas free cluster limits](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/)
+- [Mongoose connections](https://mongoosejs.com/docs/connections.html)
