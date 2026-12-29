@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Types } from "mongoose";
+import { createCollectionValidator } from "../src/models/collection-validator.ts";
+import {
+  databaseModels,
+  DriverSale,
+  Payment,
+  Product,
+  Purchase,
+} from "../src/models/index.ts";
+
+const productId = new Types.ObjectId();
+const driverId = new Types.ObjectId();
+
+const productDefaults = {
+  name: "Test product",
+  defaultPurchasePriceMinor: 5000,
+  defaultSalePriceMinor: 6000,
+};
+
+const purchaseDefaults = {
+  businessDate: "2026-12-29",
+  invoiceNumber: "TEST-PURCHASE",
+  idempotencyKey: "purchase-test-key",
+  supplierName: "Test supplier",
+};
+
+const purchaseLine = {
+  productId,
+  productName: "Historical product name",
+  unitPriceMinor: 5000,
+  quantity: "10",
+  damagedQuantity: "2",
+};
+
+const dispatchDefaults = {
+  businessDate: "2026-12-29",
+  dispatchNumber: "TEST-DISPATCH",
+  idempotencyKey: "dispatch-test-key",
+  driverId,
+  driverName: "Test driver",
+};
+
+const dispatchLine = {
+  productId,
+  productName: "Historical product name",
+  saleUnitPriceMinor: 6000,
+  dispatchedQuantity: "10",
+  grossAmountMinor: 60000,
+};
+
+const paymentDefaults = {
+  businessDate: "2026-12-29",
+  receiptNumber: "TEST-PAYMENT",
+  idempotencyKey: "payment-test-key",
+  amountMinor: 5000,
+};
+
+test("product prices use nonnegative safe integer minor units", async () => {
+  await new Product(productDefaults).validate();
+  for (const invalid of [-1, 1.25, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(
+      new Product({ ...productDefaults, defaultPurchasePriceMinor: invalid }).validate(),
+      { name: "ValidationError" },
+    );
+  }
+});
+
+test("discount inputs identify their mode and preserve decimal precision", async () => {
+  await new Product({ ...productDefaults, defaultLess: { type: "none" } }).validate();
+  const product = new Product({
+    ...productDefaults,
+    defaultLess: { type: "percentage", percentage: "10.125" },
+  });
+  await product.validate();
+  assert.equal(product.defaultLess?.percentage?.toString(), "10.125");
+
+  for (const defaultLess of [
+    { type: "percentage", percentage: "100.00001" },
+    { type: "percentage", amountMinor: 5 },
+    { type: "fixedLine", percentage: "5" },
+    { type: "none", amountMinor: 1 },
+  ]) {
+    await assert.rejects(new Product({ ...productDefaults, defaultLess }).validate(), {
+      name: "ValidationError",
+    });
+  }
+});
+
+test("purchase drafts preserve snapshots and reject damage exceeding exact quantities", async () => {
+  const product = new Product({ ...productDefaults, name: purchaseLine.productName });
+  const purchase = new Purchase({ ...purchaseDefaults, items: [purchaseLine] });
+  await purchase.validate();
+  product.name = "Renamed catalog product";
+  assert.equal(purchase.items[0].productName, purchaseLine.productName);
+  assert.equal(purchase.items[0].unitPriceMinor, 5000);
+  assert.equal(purchase.netTotalMinor, null);
+
+  await assert.rejects(
+    new Purchase({
+      ...purchaseDefaults,
+      items: [{ ...purchaseLine, quantity: "1.000000000000000001", damagedQuantity: "1.000000000000000002" }],
+    }).validate(),
+    { name: "ValidationError" },
+  );
+  await assert.rejects(
+    new Purchase({ ...purchaseDefaults, businessDate: "2026-02-30" }).validate(),
+    { name: "ValidationError" },
+  );
+});
+
+test("finalized purchases require confirmed terms and matching invoice totals", async () => {
+  const finalized = {
+    ...purchaseDefaults,
+    status: "finalized",
+    items: [{
+      ...purchaseLine,
+      less: { type: "none" },
+      damageTreatment: "reportedOnly",
+      grossAmountMinor: 50000,
+      damageDeductionMinor: 0,
+      discountAmountMinor: 0,
+      totalAmountMinor: 50000,
+    }],
+    grossTotalMinor: 50000,
+    damageTotalMinor: 0,
+    discountTotalMinor: 0,
+    netTotalMinor: 50000,
+  };
+  await new Purchase(finalized).validate();
+  await assert.rejects(new Purchase({ ...finalized, items: [purchaseLine] }).validate(), {
+    name: "ValidationError",
+  });
+  await assert.rejects(new Purchase({ ...finalized, netTotalMinor: 49999 }).validate(), {
+    name: "ValidationError",
+  });
+});
+
+test("pending returns stay null and finalized dispatches require confirmed returns", async () => {
+  const dispatch = new DriverSale({
+    ...dispatchDefaults,
+    status: "dispatched",
+    items: [dispatchLine],
+    grossTotalMinor: 60000,
+  });
+  await dispatch.validate();
+  assert.equal(dispatch.items[0].returnedQuantity, null);
+  assert.equal(dispatch.items[0].soldQuantity, null);
+
+  const finalized = {
+    ...dispatchDefaults,
+    status: "finalized",
+    items: [{
+      ...dispatchLine,
+      returnedQuantity: "0",
+      soldQuantity: "10",
+      returnAmountMinor: 0,
+      netSalesAmountMinor: 60000,
+    }],
+    grossTotalMinor: 60000,
+    returnTotalMinor: 0,
+    netSalesTotalMinor: 60000,
+  };
+  await new DriverSale(finalized).validate();
+  await assert.rejects(
+    new DriverSale({ ...finalized, items: [dispatchLine] }).validate(),
+    { name: "ValidationError" },
+  );
+  await assert.rejects(
+    new DriverSale({ ...finalized, items: [{ ...finalized.items[0], returnedQuantity: "11" }] }).validate(),
+    { name: "ValidationError" },
+  );
+  await assert.rejects(
+    new DriverSale({ ...finalized, items: [{ ...finalized.items[0], returnedQuantity: "1" }] }).validate(),
+    { name: "ValidationError" },
+  );
+});
+
+test("payments reject duplicate invoice allocations and amounts exceeding the payment", async () => {
+  const purchaseId = new Types.ObjectId();
+  await new Payment({
+    ...paymentDefaults,
+    allocations: [{ purchaseId, amountMinor: 5000 }],
+  }).validate();
+
+  for (const allocations of [
+    [{ purchaseId, amountMinor: 5001 }],
+    [{ purchaseId, amountMinor: 2500 }, { purchaseId, amountMinor: 2500 }],
+  ]) {
+    await assert.rejects(new Payment({ ...paymentDefaults, allocations }).validate(), {
+      name: "ValidationError",
+    });
+  }
+});
+
+test("database schemas and unique transaction indexes are defined", () => {
+  assert.deepEqual(
+    databaseModels.map((model) => model.collection.name).sort(),
+    ["auditLogs", "counters", "driverSales", "drivers", "payments", "products", "purchases", "suppliers"],
+  );
+
+  for (const [model, reference] of [
+    [Purchase, "invoiceNumber"],
+    [Payment, "receiptNumber"],
+    [DriverSale, "dispatchNumber"],
+  ] as const) {
+    const indexes = model.schema.indexes();
+    assert.ok(indexes.some(([keys, options]) => keys[reference] === 1 && options.unique));
+    assert.ok(indexes.some(([keys, options]) => keys.idempotencyKey === 1 && options.unique));
+  }
+
+  const validator = createCollectionValidator(Purchase.schema).$jsonSchema;
+  const fields = validator.properties?.items?.items?.properties;
+  assert.equal(fields?.unitPriceMinor?.multipleOf, 1);
+  assert.equal(fields?.unitPriceMinor?.minimum, 0);
+  assert.equal(fields?.quantity?.bsonType, "decimal");
+  assert.equal(fields?.quantity?.minimum, 0);
+});

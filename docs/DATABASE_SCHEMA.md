@@ -1,0 +1,104 @@
+# MongoDB database schema
+
+The database uses eight collections. An invoice, payment or dispatch is an independent document with its own business date and reference. Product and driver records are stored separately and reused across transactions.
+
+## Collections and relationships
+
+```mermaid
+erDiagram
+    PRODUCTS ||--o{ PURCHASES : "product snapshots"
+    SUPPLIERS ||--o{ PURCHASES : supplies
+    SUPPLIERS ||--o{ PAYMENTS : receives
+    PURCHASES }o--o{ PAYMENTS : "invoice allocations"
+    PRODUCTS ||--o{ DRIVER_SALES : "product snapshots"
+    DRIVERS ||--o{ DRIVER_SALES : delivers
+    PURCHASES ||--o{ AUDIT_LOGS : corrections
+    PAYMENTS ||--o{ AUDIT_LOGS : corrections
+    DRIVER_SALES ||--o{ AUDIT_LOGS : corrections
+```
+
+The relationships use MongoDB ObjectId references. Purchase lines, payment allocations and driver sales lines are embedded within their owning document. The `counters` collection is reserved for independent document-number sequences if the numbering policy requires them.
+
+## Shared storage conventions
+
+| Type | Storage |
+| --- | --- |
+| ID | MongoDB ObjectId, unless a counter uses its sequence name as an ID |
+| Money | Nonnegative, safe integer in currency minor units. For INR, 100 paise represents ₹1 |
+| Quantity or percentage | BSON Decimal128, supporting exact fractional inputs |
+| Business date | Valid date string in `YYYY-MM-DD` format |
+| Timestamps | UTC BSON dates, maintained by Mongoose |
+| Currency | Three-letter currency code, defaulting to INR |
+
+Each transaction number and idempotency key is unique within its collection. Idempotency keys will allow retry-safe writes when transaction APIs are implemented. No date or supplier uniqueness rule prevents multiple invoices or dispatches on the same date.
+
+## Master data
+
+### `products`
+
+| Field | Purpose |
+| --- | --- |
+| `name`, `unit` | Product name and optional unit of measure |
+| `currency` | Currency used for default prices |
+| `defaultPurchasePriceMinor`, `defaultSalePriceMinor` | Default unit prices |
+| `defaultLess` | Optional reusable discount configuration |
+| `active` | Product availability for future transactions |
+| `createdAt`, `updatedAt` | Record timestamps |
+
+The discount object supports the explicit types `none`, `percentage`, `perUnit` and `fixedLine`. A percentage uses the `percentage` Decimal128 field. Fixed discounts use `amountMinor`. The default may be unspecified until the user chooses a discount policy.
+
+### `suppliers` and `drivers`
+
+Both contain a stable ObjectId, `name`, `active`, `createdAt` and `updatedAt`. Historical purchase or sale documents store the corresponding name at the time of the transaction.
+
+## `purchases`
+
+| Field | Purpose |
+| --- | --- |
+| `businessDate` | Date selected for the purchase |
+| `invoiceNumber`, `idempotencyKey` | Unique internal references |
+| `supplierId`, `supplierName`, `supplierInvoiceNumber` | Optional supplier link, name snapshot and external invoice reference |
+| `currency` | Currency for the recorded purchase |
+| `items` | Embedded purchased product lines |
+| `grossTotalMinor`, `damageTotalMinor`, `discountTotalMinor`, `netTotalMinor` | Recorded invoice totals |
+| `status` | `draft`, `finalized` or `cancelled` |
+
+Each item keeps `productId`, `productName`, optional `unit`, `unitPriceMinor`, `quantity`, `damagedQuantity`, `less` and `damageTreatment`, as well as the recorded line amounts `grossAmountMinor`, `damageDeductionMinor`, `discountAmountMinor` and `totalAmountMinor`.
+
+Damage cannot exceed the purchased quantity. Finalized purchases require confirmed discount and damage terms, at least one product line, and the corresponding invoice and line totals. Uncalculated draft amounts may be null.
+
+## `payments`
+
+Each independent payment contains its own `businessDate`, unique `receiptNumber`, unique `idempotencyKey`, optional supplier link and name snapshot, `currency`, `amountMinor`, `allocations`, optional `reference` and `notes`, and `status` (`recorded` or `cancelled`).
+
+An allocation has a `purchaseId` and `amountMinor`. The model rejects duplicate invoice allocations within a payment and rejects allocations whose sum exceeds the payment amount. The agreed policy for outstanding balances, advance payments and unallocated payments will be implemented in the payment service.
+
+## `driverSales`
+
+The dispatch document contains `businessDate`, unique `dispatchNumber`, unique `idempotencyKey`, `driverId`, `driverName`, `currency`, `items`, and the recorded totals `grossTotalMinor`, `returnTotalMinor` and `netSalesTotalMinor`.
+
+Each item contains the product ID, name and unit snapshots, `saleUnitPriceMinor`, `dispatchedQuantity`, `returnedQuantity`, `soldQuantity`, `grossAmountMinor`, `returnAmountMinor` and `netSalesAmountMinor`.
+
+Its status is `draft`, `dispatched`, `finalized` or `cancelled`. A missing return is represented by null. Confirming zero returns requires storing decimal zero explicitly. Returns and sold quantities cannot exceed dispatch quantities and together must account for the dispatched quantity once both are recorded. Finalization requires confirmed return and net sales amounts.
+
+## `counters` and `auditLogs`
+
+- `counters` stores a sequence name as `_id` and a nonnegative integer `sequence`. No document-number generator or initial counter value is written during database setup.
+- `auditLogs` stores the financial entity type and ID, correction or cancellation action, reason, previous document version, previous record snapshot and creation time. It provides storage for historical revisions. Correction operations and their authorization policies have to be implemented before they are exposed to users.
+
+## Indexes
+
+| Collection | Indexes besides `_id` |
+| --- | --- |
+| `products`, `suppliers`, `drivers` | Active status and name |
+| `purchases` | Unique invoice number, unique idempotency key, business date and status, supplier and date, product and date |
+| `payments` | Unique receipt number, unique idempotency key, business date and status, allocated purchase ID |
+| `driverSales` | Unique dispatch number, unique idempotency key, business date and status, driver and date, product and date |
+| `counters` | None required beyond the sequence key |
+| `auditLogs` | Entity type, entity ID and descending timestamp |
+
+The initialization command derives database JSON Schema validators from the Mongoose definitions and adds numeric and date-format constraints. Mongoose document validation covers contextual checks. Cross-document references, duplicate submissions, outstanding payment balances and finalized record changes require controlled service-layer operations and transactions.
+
+## Implementation status
+
+The schema supports the planned business data. Company LESS mode, damage credit, sale price and return policy, precision and rounding, payment allocations, numbering, authentication, and correction rules remain subject to confirmation before the associated features are enabled. The default currency is INR. The business timezone will be confirmed when date selection and reporting are implemented.

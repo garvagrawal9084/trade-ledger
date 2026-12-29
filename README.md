@@ -10,7 +10,7 @@ TradeLedger is a mobile-first business management application designed to stream
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![MongoDB Atlas](https://img.shields.io/badge/MongoDB_Atlas-00684A?style=flat-square&logo=mongodb&logoColor=white)
 
-> **Project status:** Planned / under development. The features and architecture below describe the intended application.
+> **Project status:** Under development. The mobile foundation, MongoDB schema and backend master-data APIs are implemented. Transaction features and mobile workflows are planned.
 
 ## Overview
 
@@ -238,7 +238,7 @@ TradeLedger/
 
 ## Getting Started
 
-The project is currently in the planning/development stage. Installation commands and environment configuration will be finalized alongside implementation.
+The mobile foundation and local backend can be run during development.
 
 ### Development prerequisites
 
@@ -247,14 +247,16 @@ The project is currently in the planning/development stage. Installation command
 - MongoDB Atlas account and database cluster
 - Android emulator, iOS simulator, or compatible physical device
 
-### Planned environment configuration
+### Backend environment configuration
 
-The backend will require a MongoDB Atlas connection string. Keep actual credentials in a local, untracked environment file or a deployment secret manager.
+The backend requires a MongoDB Atlas connection string. Keep actual credentials in a local, untracked environment file or a deployment secret manager.
 
 ```dotenv
 # backend/.env.example
-PORT=5000
 MONGODB_URI=
+MONGODB_DB_NAME=billing_dev
+HOST=127.0.0.1
+PORT=3000
 ```
 
 ```dotenv
@@ -262,16 +264,29 @@ MONGODB_URI=
 EXPO_PUBLIC_API_URL=
 ```
 
-The public API URL is suitable for the mobile app; the MongoDB Atlas URI is not. Never put database credentials in an `EXPO_PUBLIC_*` variable or commit real secrets to Git.
+The public API URL is used when the mobile client is connected. Keep database credentials exclusively in the backend environment and out of Git.
+
+### Run the backend
+
+```bash
+cd backend
+npm ci
+npm run db:check
+npm run db:init
+npm start
+```
+
+See the [database schema](docs/DATABASE_SCHEMA.md) and [master-data API contract](docs/MASTER_DATA_API.md). The backend defaults to local development on `http://127.0.0.1:3000`.
 
 ## Development Roadmap
 
-- [ ] Initialize mobile and backend projects
-- [ ] Configure MongoDB Atlas and Mongoose
-- [ ] Implement product and supplier management
+- [x] Initialize mobile and backend projects
+- [x] Configure MongoDB Atlas and Mongoose
+- [x] Implement product, supplier and driver management APIs
+- [ ] Implement mobile product, supplier and driver management screens
 - [ ] Implement daily purchase records and invoice calculations
 - [ ] Implement payment records and printable receipts
-- [ ] Implement driver management and daily product dispatch
+- [ ] Implement daily product dispatch
 - [ ] Implement returns and sales settlement
 - [ ] Build daily business dashboard
 - [ ] Build purchase, sales, and combined reports

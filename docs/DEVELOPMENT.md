@@ -26,7 +26,7 @@ The project also has the standard Expo ESLint configuration, generated during th
 
 ## MongoDB Atlas database connection
 
-The project uses MongoDB Atlas Free as its cloud database. The separate Node.js backend uses Mongoose to connect to Atlas. The Expo application will call the backend when the business APIs are implemented.
+The project uses MongoDB Atlas Free as its cloud database. The separate Node.js backend uses Mongoose to connect to Atlas. The Expo application will use the backend APIs when the mobile feature screens are implemented.
 
 The backend reads its credentials from `backend/.env`. A safe template is available at `backend/.env.example`.
 
@@ -43,9 +43,57 @@ npm run typecheck
 
 The connection check opens a Mongoose connection, sends a MongoDB `ping` command and closes the connection. It does not insert business records or create collections. A failed connection produces an error exit code and a sanitized log entry.
 
-The actual environment file and the downloaded Atlas credentials file are excluded from Git. Credentials belong only in the backend environment. Production backend hosting, backups, schemas and business APIs are subsequent implementation steps.
+The actual environment file and the downloaded Atlas credentials file are excluded from Git. Credentials belong only in the backend environment. Production backend hosting, backups and transaction APIs are subsequent implementation steps.
 
 ### References
 
 - [MongoDB Atlas free cluster limits](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/)
 - [Mongoose connections](https://mongoosejs.com/docs/connections.html)
+
+## Initial MongoDB schema
+
+The eight initial Mongoose models are in `backend/src/models/`. The `db:init` command creates their MongoDB collections with strict JSON Schema validators and builds the defined indexes. Initialization is repeatable and checks for existing validators before creating indexes. If a collection has a different validator, initialization stops for an explicit migration. No sample or financial records are inserted.
+
+```sh
+cd backend
+npm run db:init
+npm test
+```
+
+Refer to [Database schema](DATABASE_SCHEMA.md) for the document fields, relationships, storage types, indexes and business decisions that remain open.
+
+Document amounts are nonnegative, safe integer minor units. Quantities and percentages use BSON Decimal128 so fractional values are stored exactly. Transaction documents preserve the names, prices and terms used at the time of entry. Business dates and UTC creation or update timestamps are separate.
+
+The models enforce structural constraints, including unique transaction references, pending versus confirmed returns, and payment allocation sums. MongoDB enforces field types, required fields, enum values, monetary bounds and integer precision. Cross-field validation is also performed by Mongoose. Reference existence, transactional writes, authorization, financial calculation policies, and audited correction workflows must be implemented in the feature service layer before the app is used for real business records.
+
+## Master-data management APIs
+
+The Express backend now provides list, retrieval, creation and partial-update endpoints for products, suppliers and drivers. The [master-data API contract](MASTER_DATA_API.md) defines the request and response fields, error codes, pagination and discount representations.
+
+Start the local backend from its project directory:
+
+```sh
+cd backend
+npm ci
+npm start
+```
+
+The default address is `http://127.0.0.1:3000`, configurable through `HOST` and `PORT` in the private backend environment file. `GET /health` checks MongoDB connectivity. Credentials stay in the backend.
+
+Routes parse and validate JSON requests before calling the corresponding service. The shared master-data service performs paginated, stable-order queries and saves partial edits using Mongoose optimistic concurrency. It serializes ObjectIds, exact percentage values and timestamps for the API response. There are no hard-delete routes. Deactivating or renaming a master record preserves its ID and all existing transaction snapshots.
+
+The centralized error handler uses safe response codes and a generated request ID. Failure logs include the request ID, resource, method, status and error category. Request bodies, credentials and raw database errors are excluded from logging.
+
+The backend checks can be run with:
+
+```sh
+npm run typecheck
+npm test
+npm run test:integration
+```
+
+The integration suite creates its own randomly named temporary database in the configured Atlas cluster and initializes its collections with the application's validators. It verifies successful CRUD operations, searches, pagination, errors, optimistic concurrency, explicit deactivation and preservation of finalized transaction snapshots. It removes the temporary database after the tests. The configured business database is not used for test writes.
+
+Verification passed for ten automated validation tests, two Atlas integration tests and the four read-only requests (`/health`, `/products`, `/suppliers` and `/drivers`) on the configured database. All eight configured collection validators matched their definitions, and all eight collections remained empty after testing.
+
+The APIs are currently intended for local development. Product currency changes, financial calculation policies, public deployment and authentication remain subject to confirmed business requirements. The mobile catalog and directory screens have yet to be connected to these endpoints.

@@ -1,0 +1,107 @@
+# Product, supplier and driver management API
+
+These REST endpoints manage reusable catalog and directory records. All requests with a body use `Content-Type: application/json`. The development API listens at `http://127.0.0.1:3000` by default.
+
+## Routes
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/products`, `/suppliers`, `/drivers` | Search and list records |
+| GET | `/products/:id`, `/suppliers/:id`, `/drivers/:id` | Retrieve a single record by its MongoDB ObjectId |
+| POST | `/products`, `/suppliers`, `/drivers` | Create a master record |
+| PATCH | `/products/:id`, `/suppliers/:id`, `/drivers/:id` | Edit provided fields or change active status |
+
+Deactivation uses `PATCH` with `{"active": false}`. Set `active` to true to reactivate a record. Master records retain their original IDs and transaction references. The API updates defaults for future records. Historical purchase and dispatch snapshots remain as originally recorded.
+
+Names are searchable display values and are not unique identifiers. Use the returned `id` for selecting and updating records.
+
+## Request fields
+
+### Products
+
+| Field | Type | Create | Description |
+| --- | --- | --- | --- |
+| `name` | string | Required | Nonempty product name |
+| `unit` | string or null | Optional | Unit of measure, or null to clear it |
+| `defaultPurchasePriceMinor` | integer | Required | Nonnegative unit purchase price in paise |
+| `defaultSalePriceMinor` | integer | Required | Nonnegative unit sale price in paise |
+| `defaultLess` | object or null | Optional | Explicit default discount configuration |
+| `active` | boolean | Optional | Defaults to true |
+
+The schema's default currency is INR. The API returns the currency, while currency-change policy remains a future business decision.
+
+Each non-null `defaultLess` includes an explicit `type`. Supported forms are:
+
+| Discount mode | Example object |
+| --- | --- |
+| None | `{"type":"none"}` |
+| Percentage | `{"type":"percentage","percentage":"10.5"}` |
+| Fixed per unit | `{"type":"perUnit","amountMinor":100}` |
+| Fixed per line | `{"type":"fixedLine","amountMinor":500}` |
+
+The percentage is an exact decimal string between `0` and `100`. A fixed discount uses a nonnegative safe integer in minor units. Null clears the configured default. Discount application, damage handling and rounding have to be confirmed before purchase calculations are implemented.
+
+Example product creation:
+
+```json
+{
+  "name": "Example product",
+  "unit": "piece",
+  "defaultPurchasePriceMinor": 5000,
+  "defaultSalePriceMinor": 6000,
+  "defaultLess": { "type": "percentage", "percentage": "10.5" }
+}
+```
+
+### Suppliers and drivers
+
+Each accepts a required nonempty `name` on creation and an optional boolean `active` (default true).
+
+```json
+{"name": "Example supplier"}
+```
+
+All PATCH bodies contain one or more of the resource's editable fields. Fields omitted from a PATCH remain unchanged. Unknown fields, invalid types and empty updates are rejected.
+
+## List queries and pagination
+
+Example: `GET /products?search=example&status=active&page=1&limit=20`.
+
+| Parameter | Default | Behavior |
+| --- | --- | --- |
+| `search` | empty | Case-insensitive literal substring search of the name, up to 200 characters |
+| `status` | `all` | `active`, `inactive` or `all` |
+| `page` | `1` | Positive page number |
+| `limit` | `20` | Number of records per page, from 1 to 100 |
+
+Results are ordered by name and stable ID. List responses include the pagination object with `page`, `limit`, `total` and `totalPages`. Single-record responses contain `data`.
+
+## Responses
+
+- `201 Created` for a successful POST.
+- `200 OK` for a list, retrieval or update.
+- `400 Bad Request` for invalid fields, identifiers or pagination parameters.
+- `404 Not Found` for a valid identifier that does not exist.
+- `409 Conflict` when another edit changes the record concurrently.
+- `413 Payload Too Large` or `415 Unsupported Media Type` for invalid request bodies at the transport level.
+- `503 Service Unavailable` for database connectivity failures.
+
+Every record response includes `id`, editable resource fields, `active`, `createdAt` and `updatedAt`. Product responses also include `currency` and a nullable `defaultLess` object with the exact percentage string or integer amount.
+
+Errors use a consistent format. The request ID allows a failure to be correlated with sanitized backend logs.
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "name must be a nonempty string.",
+    "requestId": "example-request-id"
+  }
+}
+```
+
+## Development scope
+
+These endpoints are available through the local backend. Authentication, remote backend deployment and client connectivity will be implemented after the corresponding requirements are confirmed. The API must be secured before it is exposed publicly or used for real business records.
+
+`GET /health` performs a MongoDB ping and returns the API's database connection status.
