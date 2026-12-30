@@ -16,8 +16,18 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={{ ...baseTheme, colors: { ...baseTheme.colors, primary: colors.accent,
       background: colors.canvas, card: colors.panel, text: colors.ink, border: colors.line } }}>
-      <Stack screenOptions={{ headerTintColor: colors.ink, headerBackTitle: "Back" }}>
+      <Stack screenOptions={{
+        headerTintColor: colors.ink,
+        headerStyle: { backgroundColor: colors.canvas },
+        headerTitleStyle: { fontWeight: "700" },
+        headerShadowVisible: false,
+        headerBackTitle: "Back",
+      }}>
         <Stack.Screen name="index" options={{ title: "TradeLedger" }} />
+        <Stack.Screen name="purchases/new" options={{ title: "New purchase invoice" }} />
+        <Stack.Screen name="purchases/history" options={{ title: "Purchase history" }} />
+        <Stack.Screen name="purchases/invoice/[id]" options={{ title: "Purchase invoice" }} />
+        <Stack.Screen name="purchases/supplier-pricing/[id]" options={{ title: "Supplier products & pricing" }} />
         <Stack.Screen name="purchases/products/index" options={{ title: "Product catalog" }} />
         <Stack.Screen name="purchases/products/new" options={{ title: "Add product" }} />
         <Stack.Screen name="purchases/products/[id]" options={{ title: "Edit product" }} />

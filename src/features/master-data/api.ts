@@ -50,8 +50,9 @@ function readPage<T>(payload: unknown, decode: (value: unknown) => T): Page<T> {
 }
 
 export function createMasterDataApi<RecordType extends MasterRecord, Input>(
-  resource: "products" | "suppliers" | "drivers",
+  resource: "products" | "suppliers" | "drivers" | "supplier-products",
   decode: (value: unknown) => RecordType,
+  scope: Record<string, string> = {},
 ) {
   const path = `/${resource}`;
   const decodeRecord = (payload: unknown) => decode(readObject(payload).data);
@@ -59,6 +60,7 @@ export function createMasterDataApi<RecordType extends MasterRecord, Input>(
   return {
     list(options: ListOptions, signal?: AbortSignal) {
       const query = new URLSearchParams({
+        ...scope,
         search: options.search,
         status: options.status,
         page: String(options.page),

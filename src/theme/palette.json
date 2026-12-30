@@ -1,11 +1,16 @@
 {
-  "canvas": { "DEFAULT": "#F4F7F6", "dark": "#111C1A" },
-  "panel": { "DEFAULT": "#FFFFFF", "dark": "#1C2926" },
-  "ink": { "DEFAULT": "#172A25", "dark": "#EEF6F2" },
-  "muted": { "DEFAULT": "#52655D", "dark": "#ACBFB5" },
-  "line": { "DEFAULT": "#DCE5E0", "dark": "#374C43" },
-  "accent": { "DEFAULT": "#156B55", "dark": "#85D8B4" },
-  "accentsoft": { "DEFAULT": "#E5F2EB", "dark": "#23483B" },
+  "canvas": { "DEFAULT": "#F5F6F2", "dark": "#121A18" },
+  "panel": { "DEFAULT": "#FFFFFF", "dark": "#1C2724" },
+  "ink": { "DEFAULT": "#16251F", "dark": "#EAF2ED" },
+  "muted": { "DEFAULT": "#5A6C64", "dark": "#AABDB2" },
+  "line": { "DEFAULT": "#DFE6DE", "dark": "#374740" },
+  "accent": { "DEFAULT": "#126347", "dark": "#8DD8B2" },
+  "accentsoft": { "DEFAULT": "#E3F1E8", "dark": "#263F34" },
+  "onaccent": { "DEFAULT": "#FFFFFF", "dark": "#123627" },
+  "hero": "#174837",
+  "heroink": "#FFFFFF",
+  "heromuted": "#C3DED0",
+  "herosoft": "#30614C",
   "danger": { "DEFAULT": "#A32D36", "dark": "#FFB4B8" },
   "dangersoft": { "DEFAULT": "#FFF0F0", "dark": "#482B30" }
 }

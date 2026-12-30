@@ -3,15 +3,17 @@ import { useFocusEffect } from "expo-router";
 import { errorMessage } from "@/services/api";
 import type { MasterDataApi, MasterRecord, Page, StatusFilter } from "./api";
 
-type State<T> =
-  | { kind: "loading" }
-  | { kind: "error"; message: string }
-  | { kind: "ready"; key: string; page: Page<T> };
+type ListApi<T extends MasterRecord> = Pick<MasterDataApi<T, never>, "list">;
 
-export function useMasterList<T extends MasterRecord, Input>(api: MasterDataApi<T, Input>) {
+type State<T extends MasterRecord> =
+  | { kind: "loading" }
+  | { kind: "error"; api: ListApi<T>; message: string }
+  | { kind: "ready"; api: ListApi<T>; key: string; page: Page<T> };
+
+export function useMasterList<T extends MasterRecord>(api: ListApi<T>, initialStatus: StatusFilter = "all") {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("all");
+  const [status, setStatus] = useState<StatusFilter>(initialStatus);
   const [page, setPage] = useState(1);
   const [reloadVersion, setReloadVersion] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -29,7 +31,7 @@ export function useMasterList<T extends MasterRecord, Input>(api: MasterDataApi<
     const controller = new AbortController();
     const queryKey = JSON.stringify({ query, status, page });
     const key = `${queryKey}:${reloadVersion}`;
-    setState(previous => previous.kind === "ready" && previous.key.startsWith(`${queryKey}:`)
+    setState(previous => previous.kind === "ready" && previous.api === api && previous.key.startsWith(`${queryKey}:`)
       ? previous : { kind: "loading" });
     setRefreshing(true);
 
@@ -41,10 +43,10 @@ export function useMasterList<T extends MasterRecord, Input>(api: MasterDataApi<
           setPage(lastPage);
           return;
         }
-        setState({ kind: "ready", key, page: result });
+        setState({ kind: "ready", api, key, page: result });
       })
       .catch(error => {
-        if (!controller.signal.aborted) setState({ kind: "error", message: errorMessage(error) });
+        if (!controller.signal.aborted) setState({ kind: "error", api, message: errorMessage(error) });
       })
       .finally(() => {
         if (!controller.signal.aborted) setRefreshing(false);
@@ -60,11 +62,13 @@ export function useMasterList<T extends MasterRecord, Input>(api: MasterDataApi<
   function resetFilters() {
     setSearch("");
     setQuery("");
-    changeStatus("all");
+    changeStatus(initialStatus);
   }
 
+  const currentState: State<T> = state.kind === "loading" || state.api === api ? state : { kind: "loading" };
+
   return {
-    search, setSearch, status, changeStatus, state, refreshing, page, setPage, resetFilters,
+    search, setSearch, status, changeStatus, state: currentState, refreshing, page, setPage, resetFilters,
     refresh: () => setReloadVersion(value => value + 1),
   };
 }

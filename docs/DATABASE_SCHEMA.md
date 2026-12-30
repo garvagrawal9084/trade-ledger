@@ -1,6 +1,6 @@
 # MongoDB database schema
 
-The database uses eight collections. An invoice, payment or dispatch is an independent document with its own business date and reference. Product and driver records are stored separately and reused across transactions.
+The database uses eleven collections. An invoice, payment or dispatch is an independent document with its own business date and reference. Product and driver records are stored separately and reused across transactions.
 
 ## Collections and relationships
 
@@ -50,6 +50,14 @@ The discount object supports the explicit types `none`, `percentage`, `perUnit` 
 ### `suppliers` and `drivers`
 
 Both contain a stable ObjectId, `name`, `active`, `createdAt` and `updatedAt`. Historical purchase or sale documents store the corresponding name at the time of the transaction.
+
+### `supplierProducts`
+
+Each unique supplier/product pair stores its own purchase unit price, explicit LESS configuration, active status and timestamps. A product can have separate terms with multiple suppliers. Active purchase selection requires both the assignment and its referenced supplier and product to be active.
+
+### `supplierCreditBalances` and `purchaseCredits`
+
+The first collection holds each supplier's available credit balance in paise. The second stores a unique immutable record linked to each saved invoice, including manually entered per-product damage credit amounts, credit earned, prior credit applied, amount payable, resulting supplier credit balance and a request fingerprint for idempotency. The invoice and both credit collections are updated in a transaction. Existing purchase documents retain their current invoice financial meaning, with zero immediate damage deduction for damage credits carried forward.
 
 ## `purchases`
 

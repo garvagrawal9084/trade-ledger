@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { Href } from "expo-router";
-import { Text, View } from "react-native";
+import { router, type Href } from "expo-router";
+import { ActionButton } from "@/components/ui/action-button";
 import { ActiveField } from "@/components/ui/active-field";
+import { FormSection } from "@/components/ui/form-section";
 import { FormField } from "@/components/ui/form-field";
 import type { DirectoryInput, MasterDataApi, MasterRecord } from "./api";
 import { EditorLoadState, FormFrame } from "./form-frame";
@@ -43,13 +44,13 @@ export function DirectoryForm({ api, id, singular, returnHref }: Props) {
   return (
     <FormFrame label={id ? "Save changes" : `Add ${singular}`} saving={editor.saving}
       disabled={!!id && !editor.dirty} error={editor.saveError} onSave={onSave} onCancel={editor.leave}>
-      <View className="gap-4">
-        <Text className="text-lg font-semibold text-ink dark:text-ink-dark">{singular === "supplier" ? "Supplier details" : "Driver details"}</Text>
+      <FormSection title={singular === "supplier" ? "Supplier details" : "Driver details"}>
         <FormField label="Name" placeholder={singular === "supplier" ? "Company or supplier name" : "Driver name"}
           value={values.name} autoCapitalize="words" returnKeyType="done" editable={!editor.saving}
           error={nameError} testID="record-name" onChangeText={value => { setNameError(undefined); editor.change("name", value); }} />
-      </View>
+      </FormSection>
       <ActiveField active={values.active} onChange={value => editor.change("active", value)} disabled={editor.saving} />
+      {singular === "supplier" && id ? <ActionButton label="Manage supplier products & pricing" secondary onPress={() => router.push({ pathname: "/purchases/supplier-pricing/[id]", params: { id } })} /> : null}
     </FormFrame>
   );
 }

@@ -105,3 +105,19 @@ Errors use a consistent format. The request ID allows a failure to be correlated
 These endpoints are available through the local backend. Authentication, remote backend deployment and client connectivity will be implemented after the corresponding requirements are confirmed. The API must be secured before it is exposed publicly or used for real business records.
 
 `GET /health` performs a MongoDB ping and returns the API's database connection status.
+
+## Supplier pricing and purchase invoices
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/supplier-products?supplierId=...&status=active` | Paginated product pricing for a supplier |
+| POST | `/supplier-products` | Assign a catalog product with supplier-specific `purchasePriceMinor`, explicit `less`, `productId`, `supplierId` and optional `active` |
+| PATCH | `/supplier-products/:id` | Edit the purchase price, LESS or active status |
+| GET | `/purchases/credit-balance/:supplierId` | Available supplier credit in paise |
+| POST | `/purchases` | Save a finalized invoice and update the supplier credit balance |
+| GET | `/purchases` | Paginated saved purchase history |
+| GET | `/purchases/:id` | Saved invoice details and credit snapshots |
+
+Purchase creation accepts `businessDate`, `supplierId`, optional `supplierInvoiceNumber`, a unique `idempotencyKey`, `creditAppliedMinor`, and `items`. Each item contains `productId`, `quantity` and `damagedQuantity` as exact decimal strings, `unitPriceMinor`, an explicit `less` object, and the manually entered `damageCreditMinor`. The API independently calculates gross, LESS, and net amounts. The current invoice excludes immediate damage deductions. Newly earned damage credit is available for future purchases from the same supplier. Applied credit cannot exceed the prior supplier balance or net invoice amount.
+
+The purchase, invoice sequence, supplier credit balance and credit movement are committed in a single transaction. Repeating an equivalent request with the same idempotency key returns the original saved invoice. Reusing the key for different content returns a conflict. A successful response includes the invoice reference, purchase totals, earned and applied credit, amount payable, and remaining supplier credit balance.

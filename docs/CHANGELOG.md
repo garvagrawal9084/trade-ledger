@@ -19,6 +19,8 @@
 - Shared NativeWind color palette, accessible management navigation, a centralized HTTP client, and local-network development configuration.
 - Hosted Vercel API configuration for the mobile client through `EXPO_PUBLIC_API_URL`, with successful live health and master-data API verification.
 - Linked the mobile app to its EAS project and configured the production build's public API URL.
+- New purchase invoice entry route with active supplier and product selectors, catalog default price and discount prefills, business date and exact quantity validation, and draft review.
+- Supplier-specific product prices and LESS terms, calculated purchase invoices, manually entered damage credits carried forward, and atomic supplier credit application when saving purchases.
 
 ### Fixed
 
