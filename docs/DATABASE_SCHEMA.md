@@ -57,7 +57,7 @@ Each unique supplier/product pair stores its own purchase unit price, explicit L
 
 ### `supplierCreditBalances` and `purchaseCredits`
 
-The first collection holds each supplier's available credit balance in paise. The second stores a unique immutable record linked to each saved invoice, including manually entered per-product damage credit amounts, credit earned, prior credit applied, amount payable, resulting supplier credit balance and a request fingerprint for idempotency. The invoice and both credit collections are updated in a transaction. Existing purchase documents retain their current invoice financial meaning, with zero immediate damage deduction for damage credits carried forward.
+The first collection holds each supplier's available credit balance in paise. The second stores an immutable record for each supplier included in a saved invoice, with a unique index on the invoice and supplier pair. Each record includes manually entered per-product damage credits, credit earned, prior credit applied, amount payable, resulting supplier credit balance and a request fingerprint for idempotency. The invoice and both credit collections are updated in a transaction. Existing purchase documents retain their financial meaning, with zero immediate damage deduction for damage credits carried forward.
 
 ## `purchases`
 
@@ -65,13 +65,14 @@ The first collection holds each supplier's available credit balance in paise. Th
 | --- | --- |
 | `businessDate` | Date selected for the purchase |
 | `invoiceNumber`, `idempotencyKey` | Unique internal references |
-| `supplierId`, `supplierName`, `supplierInvoiceNumber` | Optional supplier link, name snapshot and external invoice reference |
+| `suppliers` | Supplier references, name snapshots and optional external invoice references for all deliveries included in one invoice |
+| `supplierId`, `supplierName`, `supplierInvoiceNumber` | Single-supplier compatibility fields and invoice supplier name summary |
 | `currency` | Currency for the recorded purchase |
 | `items` | Embedded purchased product lines |
 | `grossTotalMinor`, `damageTotalMinor`, `discountTotalMinor`, `netTotalMinor` | Recorded invoice totals |
 | `status` | `draft`, `finalized` or `cancelled` |
 
-Each item keeps `productId`, `productName`, optional `unit`, `unitPriceMinor`, `quantity`, `damagedQuantity`, `less` and `damageTreatment`, as well as the recorded line amounts `grossAmountMinor`, `damageDeductionMinor`, `discountAmountMinor` and `totalAmountMinor`.
+Each item keeps its `supplierId` for grouped invoices, `productId`, `productName`, optional `unit`, `unitPriceMinor`, `quantity`, `damagedQuantity`, `less` and `damageTreatment`, as well as the recorded line amounts `grossAmountMinor`, `damageDeductionMinor`, `discountAmountMinor` and `totalAmountMinor`.
 
 Damage cannot exceed the purchased quantity. Finalized purchases require confirmed discount and damage terms, at least one product line, and the corresponding invoice and line totals. Uncalculated draft amounts may be null.
 

@@ -31,3 +31,14 @@ export function businessDateFromPicker(date: Date) {
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
+
+export function formatBusinessDate(value: string) {
+  if (!isBusinessDate(value)) return value;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}

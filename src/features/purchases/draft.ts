@@ -20,18 +20,26 @@ export type PurchaseLineDraft = {
   damageCredit: string;
 };
 
-export type PurchaseDraft = {
-  businessDate: string;
-  supplier: Pick<MasterRecord, "id" | "name"> | null;
-  supplierInvoiceNumber: string;
+export type SupplierPurchaseDraft = {
+  supplier: Pick<MasterRecord, "id" | "name">;
   creditApplied: string;
   lines: PurchaseLineDraft[];
+};
+
+export type PurchaseDraft = {
+  businessDate: string;
+  invoiceNumber: string;
+  suppliers: SupplierPurchaseDraft[];
 };
 
 export type PurchaseLineErrors = Partial<Record<"quantity" | "damagedQuantity" | "unitPrice" | "discountValue" | "discountMode" | "damageCredit", string>>;
 
 export function emptyPurchaseDraft(businessDate: string): PurchaseDraft {
-  return { businessDate, supplier: null, supplierInvoiceNumber: "", creditApplied: "0", lines: [] };
+  return { businessDate, invoiceNumber: "", suppliers: [] };
+}
+
+export function createSupplierDraft(supplier: SupplierPurchaseDraft["supplier"]): SupplierPurchaseDraft {
+  return { supplier: { id: supplier.id, name: supplier.name }, creditApplied: "0", lines: [] };
 }
 
 export function createPurchaseLine(product: SupplierPrice): PurchaseLineDraft {
@@ -85,14 +93,17 @@ export function validatePurchaseLine(line: PurchaseLineDraft): PurchaseLineError
 
 export function validatePurchaseDraft(draft: PurchaseDraft) {
   const businessDate = isBusinessDate(draft.businessDate) ? undefined : "Enter a valid purchase date.";
-  const supplier = draft.supplier ? undefined : "Select a supplier.";
-  const products = draft.lines.length ? undefined : "Add at least one product.";
-  const lines = Object.fromEntries(draft.lines.map(line => [line.productId, validatePurchaseLine(line)]));
-  const valid = !businessDate && !supplier && !products && Object.values(lines).every(errors => !Object.keys(errors).length);
-  return { valid, businessDate, supplier, products, lines };
+  const supplier = draft.suppliers.length ? undefined : "Add at least one supplier.";
+  const suppliers = Object.fromEntries(draft.suppliers.map(group => {
+    const products = group.lines.length ? undefined : "Add at least one product for this supplier.";
+    const lines = Object.fromEntries(group.lines.map(line => [line.productId, validatePurchaseLine(line)]));
+    return [group.supplier.id, { products, lines, valid: !products && Object.values(lines).every(errors => !Object.keys(errors).length) }];
+  }));
+  const valid = !businessDate && !supplier && Object.values(suppliers).every(group => group.valid);
+  return { valid, businessDate, supplier, suppliers };
 }
 
-export function purchaseTotals(draft: PurchaseDraft, availableCredit: number) {
+export function supplierPurchaseTotals(draft: SupplierPurchaseDraft, availableCredit: number) {
   const items = draft.lines.map(line => {
     const quantity = parseQuantity(line.quantity);
     const damagedQuantity = parseQuantity(line.damagedQuantity);
@@ -109,4 +120,18 @@ export function purchaseTotals(draft: PurchaseDraft, availableCredit: number) {
   const applied = parseMoneyMinor(draft.creditApplied);
   if (applied === null || applied > availableCredit || applied > net) throw new Error("Credit applied cannot exceed the available balance or invoice amount.");
   return { items, gross, discount, net, earned, applied, payable: net - applied, balanceAfter: sumMinorAmounts([availableCredit - applied, earned]) };
+}
+
+export function purchaseTotals(draft: PurchaseDraft, availableCredits: Record<string, number>) {
+  const suppliers = draft.suppliers.map(group => {
+    try {
+      return { supplierId: group.supplier.id, ...supplierPurchaseTotals(group, availableCredits[group.supplier.id]) };
+    } catch (error) {
+      throw new Error(`${group.supplier.name}: ${error instanceof Error ? error.message : "Invalid purchase totals."}`);
+    }
+  });
+  return { suppliers, gross: sumMinorAmounts(suppliers.map(group => group.gross)), discount: sumMinorAmounts(suppliers.map(group => group.discount)),
+    net: sumMinorAmounts(suppliers.map(group => group.net)), earned: sumMinorAmounts(suppliers.map(group => group.earned)),
+    applied: sumMinorAmounts(suppliers.map(group => group.applied)), payable: sumMinorAmounts(suppliers.map(group => group.payable)),
+    balanceAfter: sumMinorAmounts(suppliers.map(group => group.balanceAfter)) };
 }

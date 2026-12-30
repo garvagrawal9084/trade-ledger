@@ -21,8 +21,10 @@
 - Linked the mobile app to its EAS project and configured the production build's public API URL.
 - New purchase invoice entry route with active supplier and product selectors, catalog default price and discount prefills, business date and exact quantity validation, and draft review.
 - Supplier-specific product prices and LESS terms, calculated purchase invoices, manually entered damage credits carried forward, and atomic supplier credit application when saving purchases.
+- Persistent master-data list caching for products, suppliers and delivery drivers (`expo-file-system` on iOS/Android, `localStorage` on web) with stale-while-revalidate on app reopen, schema validation on hydration, atomic writes, and cache invalidation on writes.
 
 ### Fixed
 
 - TypeScript no longer checks the archived starter example against the active app's source aliases.
 - Temporary network and service failures now trigger a single retry of read-only API requests. Request timeouts have a separate error message, and uncertain saves preserve draft values.
+- Reduced `POST /purchases` transaction round trips by checking idempotency before opening a transaction, batching supplier/product/pricing/credit-balance queries and balance writes inside the transaction, and returning the created response without re-reading. Raised the write request timeout from 15 seconds to 30 seconds without automatic retries, with an explicit message prompting users to check saved records before editing after a timeout.

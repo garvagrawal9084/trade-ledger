@@ -52,7 +52,7 @@ The actual environment file and the downloaded Atlas credentials file are exclud
 
 ## Initial MongoDB schema
 
-The eight initial Mongoose models are in `backend/src/models/`. The `db:init` command creates their MongoDB collections with strict JSON Schema validators and builds the defined indexes. Initialization is repeatable and checks for existing validators before creating indexes. If a collection has a different validator, initialization stops for an explicit migration. No sample or financial records are inserted.
+The Mongoose models are in `backend/src/models/`. The `db:init` command creates their MongoDB collections with strict JSON Schema validators and builds the defined indexes. Initialization is repeatable and checks existing validators. It upgrades the previous purchase validator for multi-supplier invoices and replaces the old unique purchase-credit index with the unique invoice and supplier pair index. Existing invoices remain readable. Any other unexpected validator difference requires an explicit migration. No sample or financial records are inserted.
 
 ```sh
 cd backend
@@ -139,9 +139,22 @@ Hosted connection verification used the frontend API modules without a device. T
 
 Repeated read-only checks of the hosted health, product, supplier and driver endpoints returned successful responses, with observed response times ranging from approximately 0.5 to 4.9 seconds. The intermittent phone error could not be reproduced from the development machine.
 
-The HTTP transport in `src/services/api-request.ts` allows 15 seconds per attempt and retries a `GET` once after 500 milliseconds for network errors, timeouts, or temporary HTTP statuses 408, 500, 502, 503 and 504. Cancellation stops pending retries. Other response errors are reported promptly. Create and update requests are submitted once, and their unconfirmed outcomes preserve the editor's draft and prompt the user to check the saved record before trying again. The client distinguishes network failures, timeouts, invalid responses and server errors, and logs the final failure's request identifier when available.
+The HTTP transport in `src/services/api-request.ts` allows 15 seconds per `GET` attempt and 30 seconds for `POST`/`PATCH` write requests (to accommodate serverless cold starts and atomic multi-document transactions). It retries a `GET` once after 500 milliseconds for network errors, timeouts, or temporary HTTP statuses 408, 500, 502, 503 and 504. Cancellation stops pending retries. Other response errors are reported promptly. Create and update requests are submitted once, and their unconfirmed outcomes preserve the editor's draft and prompt the user to check saved records before editing or retrying unchanged. The client distinguishes network failures, timeouts, invalid responses and server errors, and logs the final failure's request identifier when available.
+
+To keep `POST /purchases` fast and predictable as invoices include multiple suppliers, `savePurchase` in `backend/src/services/purchase-service.ts` checks idempotency before opening a transaction, batches supplier, product, pricing and credit-balance lookups and balance updates inside the transaction (keeping operations sequential per MongoDB session), and builds the response directly from the created documents instead of re-reading them.
 
 Automated frontend tests simulate transient failures, retry exhaustion, validation errors, cancellation and unconfirmed saves. The live API checks use read-only requests and native runtime testing remains deferred.
+
+### Persistent master-data list cache
+
+Product, supplier and delivery-driver list caches (`src/features/master-data/list-cache.ts`) persist to device storage so previously loaded pages are shown immediately whenever the app reopens (stale-while-revalidate). Cached entries remain fresh for 30 seconds and stay retained across restarts (up to 32 pages per resource, LRU-evicted) so reopening the app displays the last cached list right away while refreshing from the backend in the background. If a background refresh fails, the cached list stays visible with the refresh error notice. Creating or updating a record invalidates both the in-memory and persisted cache for that resource.
+
+Platform storage adapters live under `src/services/`:
+
+- Native (iOS/Android): `cache-storage.ts` writes versioned JSON files atomically (temp file + overwrite move) under `Paths.document/cache` via the bundled `expo-file-system` package (no extra native dependency or dev-client rebuild required).
+- Web: `cache-storage.web.ts` stores the same versioned JSON payloads in `localStorage` with SSR guards.
+
+Hydration runs lazily on first access, validates payload shape and record schemas with each resource's decoder, safely clears corrupt storage, and treats backward clock jumps as stale.
 
 ## New purchase invoice entry
 

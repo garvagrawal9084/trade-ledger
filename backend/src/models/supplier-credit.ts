@@ -17,7 +17,7 @@ const purchaseCreditSchema = new Schema({
   lines: [{ productId: { type: Schema.Types.ObjectId, required: true }, creditMinor: moneyField }],
 }, financialDocumentOptions);
 
-purchaseCreditSchema.index({ purchaseId: 1 }, { unique: true });
+purchaseCreditSchema.index({ purchaseId: 1, supplierId: 1 }, { unique: true });
 purchaseCreditSchema.index({ supplierId: 1, createdAt: 1 });
 
 export const SupplierCreditBalance = model("SupplierCreditBalance", balanceSchema, "supplierCreditBalances");

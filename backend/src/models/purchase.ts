@@ -15,6 +15,7 @@ import {
 
 const purchaseLineSchema = new Schema(
   {
+    supplierId: { type: Schema.Types.ObjectId, ref: "Supplier" },
     productId: { type: Schema.Types.ObjectId, ref: "Product", required: true },
     productName: nameField,
     unit: { type: String, trim: true },
@@ -45,6 +46,12 @@ purchaseLineSchema.pre("validate", function () {
   }
 });
 
+const purchaseSupplierSchema = new Schema({
+  supplierId: { type: Schema.Types.ObjectId, ref: "Supplier", required: true },
+  supplierName: nameField,
+  supplierInvoiceNumber: { type: String, trim: true },
+}, { _id: false, strict: "throw" });
+
 const purchaseSchema = new Schema(
   {
     businessDate: businessDateField,
@@ -53,6 +60,7 @@ const purchaseSchema = new Schema(
     supplierId: { type: Schema.Types.ObjectId, ref: "Supplier" },
     supplierName: nameField,
     supplierInvoiceNumber: { type: String, trim: true },
+    suppliers: { type: [purchaseSupplierSchema], default: undefined },
     currency: currencyField,
     items: { type: [purchaseLineSchema], required: true, default: [] },
     grossTotalMinor: pendingMoneyField,
@@ -74,6 +82,17 @@ purchaseSchema.pre("validate", function () {
     this.invalidate("items", "Purchase lines cannot be empty entries.");
   }
   if (this.status !== "finalized") return;
+
+  if (this.suppliers) {
+    const supplierIds = this.suppliers.map(supplier => supplier?.supplierId?.toString());
+    const lineSupplierIds = (this.items ?? []).map(line => line?.supplierId?.toString());
+    if (!supplierIds.length || supplierIds.some(id => !id) || new Set(supplierIds).size !== supplierIds.length ||
+      supplierIds.some(id => !lineSupplierIds.includes(id)) || lineSupplierIds.some(id => !id || !supplierIds.includes(id))) {
+      this.invalidate("suppliers", "Each purchase supplier must have at least one line and each line must belong to a supplier on the invoice.");
+    }
+    const lineKeys = (this.items ?? []).map(line => `${line?.supplierId}:${line?.productId}`);
+    if (new Set(lineKeys).size !== lineKeys.length) this.invalidate("items", "A product can appear only once per supplier.");
+  }
 
   if (!this.items?.length) {
     this.invalidate("items", "A finalized purchase requires at least one product.");
@@ -115,6 +134,7 @@ purchaseSchema.index({ invoiceNumber: 1 }, { unique: true });
 purchaseSchema.index({ idempotencyKey: 1 }, { unique: true });
 purchaseSchema.index({ businessDate: 1, status: 1 });
 purchaseSchema.index({ supplierId: 1, businessDate: 1 });
+purchaseSchema.index({ "suppliers.supplierId": 1, businessDate: 1 });
 purchaseSchema.index({ "items.productId": 1, businessDate: 1 });
 
 export const Purchase = model("Purchase", purchaseSchema, "purchases");

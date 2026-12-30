@@ -1,4 +1,4 @@
-import type { HydratedDocument, Model, QueryFilter, Types } from "mongoose";
+import type { Model, QueryFilter, Types } from "mongoose";
 import { ApiError } from "../utils/api-error.ts";
 import type { ListOptions } from "../validators/master-data.ts";
 
@@ -23,7 +23,7 @@ export function serializeMasterRecord(document: MasterDocument) {
 
 export function createMasterDataService<Raw extends MasterFields, Response>(
   model: Model<Raw>,
-  serialize: (document: HydratedDocument<Raw>) => Response,
+  serialize: (document: Raw & { _id: Types.ObjectId }) => Response,
 ) {
   async function findRecord(id: string) {
     const record = await model.findById(id).exec();
@@ -50,6 +50,7 @@ export function createMasterDataService<Raw extends MasterFields, Response>(
           .sort({ name: 1, _id: 1 })
           .skip((page - 1) * limit)
           .limit(limit)
+          .lean<(Raw & { _id: Types.ObjectId })[]>()
           .exec(),
         model.countDocuments(filter).exec(),
       ]);
@@ -61,7 +62,11 @@ export function createMasterDataService<Raw extends MasterFields, Response>(
     },
 
     async get(id: string) {
-      return serialize(await findRecord(id));
+      const record = await model.findById(id).lean<Raw & { _id: Types.ObjectId }>().exec();
+      if (!record) {
+        throw new ApiError(404, "NOT_FOUND", `${model.modelName} not found.`);
+      }
+      return serialize(record);
     },
 
     async create(fields: Record<string, unknown>) {

@@ -4,8 +4,10 @@ import { usePalette } from "@/theme/use-palette";
 
 type Props = {
   label: string;
+  accessibilityLabel?: string;
   onPress: () => void;
   secondary?: boolean;
+  destructive?: boolean;
   compact?: boolean;
   icon?: SymbolViewProps["name"];
   disabled?: boolean;
@@ -14,23 +16,25 @@ type Props = {
   style?: StyleProp<ViewStyle>;
 };
 
-export function ActionButton({ label, onPress, secondary, compact, icon, disabled, busy, testID, style }: Props) {
+export function ActionButton({ label, accessibilityLabel, onPress, secondary, destructive, compact, icon, disabled, busy, testID, style }: Props) {
   const colors = usePalette();
-  const foreground = secondary ? colors.ink : colors.onaccent;
+  const foreground = destructive ? colors.danger : secondary ? colors.ink : colors.onaccent;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: !!disabled || !!busy, busy: !!busy }}
       testID={testID}
       disabled={disabled || busy}
       onPress={onPress}
       className={`flex-row items-center justify-center gap-2 rounded-xl px-4 py-3 active:opacity-75 ${
         compact ? "min-h-12" : "min-h-14"
-      } ${secondary
-        ? "border border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
-        : "bg-accent dark:bg-accent-dark"
+      } ${destructive
+        ? "bg-dangersoft dark:bg-dangersoft-dark"
+        : secondary
+          ? "border border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
+          : "bg-accent dark:bg-accent-dark"
       } ${disabled && !busy ? "opacity-40" : ""}`}
       style={[{ borderCurve: "continuous" }, style]}
     >

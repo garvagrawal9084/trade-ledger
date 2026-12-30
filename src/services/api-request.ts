@@ -23,7 +23,8 @@ export type RequestOptions = {
   signal?: AbortSignal;
 };
 
-const requestTimeoutMs = 15000;
+const readTimeoutMs = 15000;
+const writeTimeoutMs = 30000;
 const retryDelayMs = 500;
 const retryableStatuses = new Set([408, 500, 502, 503, 504]);
 
@@ -38,15 +39,17 @@ async function requestOnce(url: string, options: RequestOptions): Promise<unknow
   const abort = () => controller.abort();
   options.signal?.addEventListener("abort", abort, { once: true });
 
+  const method = options.method ?? "GET";
+  const timeoutMs = method === "GET" ? readTimeoutMs : writeTimeoutMs;
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, requestTimeoutMs);
+  }, timeoutMs);
 
   try {
     const response = await fetch(url, {
-      method: options.method ?? "GET",
+      method,
       headers: {
         Accept: "application/json",
         ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -86,7 +89,10 @@ async function requestOnce(url: string, options: RequestOptions): Promise<unknow
   } catch (error) {
     if (options.signal?.aborted) throw cancelledRequest();
     if (timedOut) {
-      throw new ApiError("The backend took too long to respond. Please try again.", "REQUEST_TIMEOUT");
+      const message = method === "GET"
+        ? "The backend took too long to respond. Please try again."
+        : "The request timed out before confirmation. Your draft is still here—check saved records before editing, or try again unchanged.";
+      throw new ApiError(message, "REQUEST_TIMEOUT");
     }
     if (error instanceof ApiError) throw error;
     throw new ApiError("Unable to reach the backend. Check your internet connection and try again.", "NETWORK_ERROR");

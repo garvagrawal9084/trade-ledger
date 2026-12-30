@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Host, Picker } from "@expo/ui";
 import { Text, View } from "react-native";
 import { ActiveField } from "@/components/ui/active-field";
+import { FormSection } from "@/components/ui/form-section";
 import { FormField } from "@/components/ui/form-field";
 import { EditorLoadState, FormFrame } from "@/features/master-data/form-frame";
 import { useRecordEditor } from "@/features/master-data/use-record-editor";
@@ -43,25 +44,22 @@ export function ProductForm({ id }: { id?: string }) {
   return (
     <FormFrame label={id ? "Save changes" : "Add product"} saving={editor.saving} disabled={!!id && !editor.dirty}
       error={editor.saveError} onSave={onSave} onCancel={editor.leave}>
-      <View className="gap-4">
-        <Text className="text-lg font-semibold text-ink dark:text-ink-dark">Product details</Text>
+      <FormSection title="Product details">
         <FormField label="Product name" placeholder="e.g. Milk 500 ml" autoCapitalize="words" editable={!editor.saving}
           value={values.name} error={errors.name} testID="product-name" onChangeText={value => change("name", value)} />
         <FormField label="Unit (optional)" placeholder="e.g. piece, box, packet" editable={!editor.saving}
           value={values.unit} error={errors.unit} testID="product-unit" onChangeText={value => change("unit", value)} />
-      </View>
-      <View className="gap-4">
-        <Text className="text-lg font-semibold text-ink dark:text-ink-dark">Default unit prices</Text>
+      </FormSection>
+      <FormSection title="Default unit prices">
         <FormField label="Purchase price (₹)" placeholder="0.00" keyboardType="decimal-pad" editable={!editor.saving}
           value={values.purchasePrice} error={errors.purchasePrice} testID="purchase-price" onChangeText={value => change("purchasePrice", value)} />
         <FormField label="Sale price (₹)" placeholder="0.00" keyboardType="decimal-pad" editable={!editor.saving}
           value={values.salePrice} error={errors.salePrice} testID="sale-price" onChangeText={value => change("salePrice", value)} />
-      </View>
-      <View className="gap-4">
-        <Text className="text-lg font-semibold text-ink dark:text-ink-dark">Company LESS</Text>
+      </FormSection>
+      <FormSection title="Company LESS">
         <View className="gap-2">
           <Text className="text-sm font-semibold text-ink dark:text-ink-dark">Discount type</Text>
-          <View className="rounded-xl border border-line bg-panel px-3 py-2 dark:border-line-dark dark:bg-panel-dark">
+          <View className="rounded-xl border border-line bg-canvas px-3 py-2 dark:border-line-dark dark:bg-canvas-dark" style={{ borderCurve: "continuous" }}>
             <Host matchContents={{ vertical: true }} style={{ width: "100%" }}>
               <Picker<DiscountMode> selectedValue={values.discountMode} accessibilityLabel="Discount type" testID="discount-type" enabled={!editor.saving}
                 onValueChange={mode => {
@@ -79,7 +77,7 @@ export function ProductForm({ id }: { id?: string }) {
           placeholder="0.00" keyboardType="decimal-pad" editable={!editor.saving} value={values.discountValue}
           error={errors.discountValue} testID="discount-value" onChangeText={value => change("discountValue", value)} /> : null}
         <Text className="text-sm leading-5 text-muted dark:text-muted-dark">Defaults are used for future purchases. Saved invoices retain their recorded prices and discounts.</Text>
-      </View>
+      </FormSection>
       <ActiveField active={values.active} onChange={value => change("active", value)} disabled={editor.saving} />
     </FormFrame>
   );

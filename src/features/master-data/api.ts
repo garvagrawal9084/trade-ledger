@@ -1,4 +1,6 @@
 import { apiRequest, ApiError, readObject } from "@/services/api";
+import { cacheStorage } from "@/services/cache-storage";
+import { createMasterListCache } from "./list-cache";
 
 export type MasterRecord = {
   id: string;
@@ -49,6 +51,25 @@ function readPage<T>(payload: unknown, decode: (value: unknown) => T): Page<T> {
   return { data: response.data.map(decode), pagination: { page, limit, total, totalPages } };
 }
 
+const supplierProductCaches = new Map<string, ReturnType<typeof createMasterListCache<MasterRecord>>>();
+
+function getSupplierProductCache<RecordType extends MasterRecord>(
+  scope: Record<string, string>,
+  decode: (value: unknown) => RecordType,
+) {
+  const scopeKey = JSON.stringify(Object.entries(scope).sort(([a], [b]) => a.localeCompare(b)));
+  let cache = supplierProductCaches.get(scopeKey);
+  if (!cache) {
+    cache = createMasterListCache<RecordType>({ validate: decode }) as unknown as ReturnType<typeof createMasterListCache<MasterRecord>>;
+    supplierProductCaches.set(scopeKey, cache);
+  }
+  return cache as unknown as ReturnType<typeof createMasterListCache<RecordType>>;
+}
+
+function invalidateSupplierProductCaches() {
+  supplierProductCaches.forEach(cache => cache.invalidate());
+}
+
 export function createMasterDataApi<RecordType extends MasterRecord, Input>(
   resource: "products" | "suppliers" | "drivers" | "supplier-products",
   decode: (value: unknown) => RecordType,
@@ -56,8 +77,27 @@ export function createMasterDataApi<RecordType extends MasterRecord, Input>(
 ) {
   const path = `/${resource}`;
   const decodeRecord = (payload: unknown) => decode(readObject(payload).data);
+  const listCache = resource === "products" || resource === "suppliers" || resource === "drivers"
+    ? createMasterListCache<RecordType>({
+      storage: cacheStorage,
+      storageKey: `master-list-v1-${resource}`,
+      validate: decode,
+    })
+    : getSupplierProductCache(scope, decode);
+
+  const invalidate = () => {
+    if (resource === "supplier-products") {
+      invalidateSupplierProductCaches();
+      return;
+    }
+    listCache.invalidate();
+    if (resource === "products" || resource === "suppliers") {
+      invalidateSupplierProductCaches();
+    }
+  };
 
   return {
+    listCache,
     list(options: ListOptions, signal?: AbortSignal) {
       const query = new URLSearchParams({
         ...scope,
@@ -66,19 +106,28 @@ export function createMasterDataApi<RecordType extends MasterRecord, Input>(
         page: String(options.page),
         limit: String(options.limit),
       });
-      return apiRequest(`${path}?${query}`, (payload) => readPage(payload, decode), { signal });
+      const fetchPage = () => apiRequest(`${path}?${query}`, (payload) => readPage(payload, decode), { signal });
+      return listCache.load(options, fetchPage, signal);
     },
     get(id: string, signal?: AbortSignal) {
       return apiRequest(`${path}/${encodeURIComponent(id)}`, decodeRecord, { signal });
     },
-    create(input: Input) {
-      return apiRequest(path, decodeRecord, { method: "POST", body: input });
+    async create(input: Input) {
+      try {
+        return await apiRequest(path, decodeRecord, { method: "POST", body: input });
+      } finally {
+        invalidate();
+      }
     },
-    update(id: string, input: Partial<Input>) {
-      return apiRequest(`${path}/${encodeURIComponent(id)}`, decodeRecord, {
-        method: "PATCH",
-        body: input,
-      });
+    async update(id: string, input: Partial<Input>) {
+      try {
+        return await apiRequest(`${path}/${encodeURIComponent(id)}`, decodeRecord, {
+          method: "PATCH",
+          body: input,
+        });
+      } finally {
+        invalidate();
+      }
     },
   };
 }
@@ -86,3 +135,6 @@ export function createMasterDataApi<RecordType extends MasterRecord, Input>(
 export type MasterDataApi<RecordType extends MasterRecord, Input> = ReturnType<
   typeof createMasterDataApi<RecordType, Input>
 >;
+
+export type MasterListApi<T extends MasterRecord> = Pick<MasterDataApi<T, never>, "list"> &
+  Partial<Pick<MasterDataApi<T, never>, "listCache">>;

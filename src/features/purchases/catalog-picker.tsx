@@ -4,12 +4,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
 import { FormField } from "@/components/ui/form-field";
 import { StatePanel } from "@/components/ui/state-panel";
-import type { MasterDataApi, MasterRecord } from "@/features/master-data/api";
+import type { MasterListApi, MasterRecord } from "@/features/master-data/api";
 import { useMasterList } from "@/features/master-data/use-master-list";
 import { usePalette } from "@/theme/use-palette";
 
 type Props<T extends MasterRecord> = {
-  api: Pick<MasterDataApi<T, never>, "list">;
+  api: MasterListApi<T>;
   singular: string;
   plural: string;
   selectedIds: readonly string[];
@@ -43,6 +43,10 @@ export function CatalogPicker<T extends MasterRecord>({ api, singular, plural, s
           <View className="gap-3 pb-3">
             <FormField label={`Search ${plural}`} value={list.search} onChangeText={list.setSearch}
               placeholder={`Find a ${singular}`} autoCorrect={false} returnKeyType="search" testID={`search-${plural}`} />
+            {list.refreshError ? <View className="gap-2">
+              <Text accessibilityRole="alert" className="text-sm text-muted dark:text-muted-dark">Showing last loaded results. {list.refreshError}</Text>
+              <ActionButton label="Try again" secondary compact onPress={list.refresh} />
+            </View> : null}
             {selectionError ? <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">{selectionError}</Text> : null}
             {multiple ? <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-accent dark:text-accent-dark">
               {selectedIds.length} selected

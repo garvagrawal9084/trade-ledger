@@ -29,7 +29,7 @@ export function FormFrame({ children, label, saving, disabled, error, onSave, on
   return (
     <ScrollView
       className="flex-1 bg-canvas dark:bg-canvas-dark"
-      contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-5"
+      contentContainerClassName="w-full max-w-2xl self-center gap-6 px-5 pt-5"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 12 }}
       contentInsetAdjustmentBehavior="automatic"
       automaticallyAdjustKeyboardInsets
@@ -37,11 +37,11 @@ export function FormFrame({ children, label, saving, disabled, error, onSave, on
     >
       {children}
       {error ? (
-        <View className="rounded-xl bg-dangersoft p-4 dark:bg-dangersoft-dark">
+        <View className="rounded-xl bg-dangersoft p-4 dark:bg-dangersoft-dark" style={{ borderCurve: "continuous" }}>
           <Text accessibilityRole="alert" className="text-sm leading-5 text-danger dark:text-danger-dark">{error}</Text>
         </View>
       ) : null}
-      <View className="gap-3">
+      <View className="gap-3 border-t border-line pt-5 dark:border-line-dark">
         <ActionButton label={saving ? "Saving…" : label} onPress={onSave} busy={saving} disabled={disabled} testID="save-record" />
         <ActionButton label="Cancel" onPress={onCancel} secondary disabled={saving} />
       </View>

@@ -8,7 +8,8 @@ import mongoose, { Types } from "mongoose";
 import { createApp } from "../../src/app.ts";
 import { connectDatabase, disconnectDatabase } from "../../src/config/database.ts";
 import { initializeDatabaseSchema } from "../../src/config/initialize-schema.ts";
-import { DriverSale, Product, Purchase } from "../../src/models/index.ts";
+import { DriverSale, Product, Purchase, PurchaseCredit } from "../../src/models/index.ts";
+import { createCollectionValidator } from "../../src/models/collection-validator.ts";
 
 const testDatabaseName = `billing_api_test_${randomBytes(8).toString("hex")}`;
 let server: Server | undefined;
@@ -71,6 +72,23 @@ async function request(path: string, method = "GET", body?: unknown) {
   });
   return { status: response.status, body: await response.json(), headers: response.headers };
 }
+
+test("existing purchase collections can be upgraded to support supplier groups", async () => {
+  const database = mongoose.connection.db!;
+  const previous = createCollectionValidator(Purchase.schema);
+  delete previous.$jsonSchema.properties?.suppliers;
+  delete previous.$jsonSchema.properties?.items?.items?.properties?.supplierId;
+  await database.command({ collMod: "purchases", validator: previous });
+  const credits = database.collection("purchaseCredits");
+  await credits.dropIndex("purchaseId_1_supplierId_1");
+  await credits.createIndex({ purchaseId: 1 }, { unique: true });
+
+  await initializeDatabaseSchema();
+  const indexes = await credits.indexes();
+  assert.ok(indexes.some(index => index.unique && index.key.purchaseId === 1 && index.key.supplierId === 1));
+  assert.ok(!indexes.some(index => index.unique && index.key.purchaseId === 1 && Object.keys(index.key).length === 1));
+  await initializeDatabaseSchema();
+});
 
 test("catalog and directory API workflows preserve historical transaction snapshots", async () => {
   assert.equal((await request("/health")).status, 200);
@@ -294,4 +312,61 @@ test("supplier-specific prices and purchase credits preserve invoices and preven
   const old = await Purchase.findById(first.body.data.id).orFail();
   assert.equal(old.items[0].damageDeductionMinor, 0);
   assert.equal(old.netTotalMinor, 90000);
+});
+
+test("one invoice saves all supplier deliveries and applies credits independently", async () => {
+  const firstSupplier = (await request("/suppliers", "POST", { name: "Daily bread supplier A" })).body.data;
+  const secondSupplier = (await request("/suppliers", "POST", { name: "Daily bread supplier B" })).body.data;
+  const bread = (await request("/products", "POST", { name: "Daily sliced bread", defaultPurchasePriceMinor: 2000, defaultSalePriceMinor: 2500 })).body.data;
+  const buns = (await request("/products", "POST", { name: "Daily bread buns", defaultPurchasePriceMinor: 500, defaultSalePriceMinor: 700 })).body.data;
+  const less = { type: "none" };
+  for (const [supplierId, productId, purchasePriceMinor] of [[firstSupplier.id, bread.id, 2000], [firstSupplier.id, buns.id, 500], [secondSupplier.id, bread.id, 1800]]) {
+    assert.equal((await request("/supplier-products", "POST", { supplierId, productId, purchasePriceMinor, less })).status, 201);
+  }
+  const line = (productId: string, unitPriceMinor: number, quantity: string, damagedQuantity = "0", damageCreditMinor = 0) =>
+    ({ productId, unitPriceMinor, quantity, damagedQuantity, damageCreditMinor, less });
+  for (const [supplier, price, credit] of [[firstSupplier, 2000, 1000], [secondSupplier, 1800, 300]]) {
+    const opened = await request("/purchases", "POST", { businessDate: "2026-12-29", supplierId: supplier.id, idempotencyKey: `daily-opening-${supplier.id}`,
+      creditAppliedMinor: 0, items: [line(bread.id, price, "1", "1", credit)] });
+    assert.equal(opened.status, 201, JSON.stringify(opened.body));
+  }
+  const countBefore = await Purchase.countDocuments();
+  const input = { businessDate: "2026-12-30", idempotencyKey: "daily-multi-supplier", suppliers: [
+    { supplierId: firstSupplier.id, supplierInvoiceNumber: "A-1", creditAppliedMinor: 1000, items: [line(bread.id, 2000, "4", "1", 200), line(buns.id, 500, "5")] },
+    { supplierId: secondSupplier.id, supplierInvoiceNumber: "B-1", creditAppliedMinor: 300, items: [line(bread.id, 1800, "3")] },
+  ] };
+  const created = await request("/purchases", "POST", input);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const invoice = created.body.data;
+  assert.equal(invoice.netTotalMinor, 15900);
+  assert.equal(invoice.payableMinor, 14600);
+  assert.equal(await Purchase.countDocuments(), countBefore + 1);
+  assert.equal(await PurchaseCredit.countDocuments({ purchaseId: invoice.id }), 2);
+  assert.equal((await request("/purchases", "POST", input)).body.data.id, invoice.id);
+  assert.equal(await Purchase.countDocuments(), countBefore + 1);
+
+  const detail = (await request(`/purchases/${invoice.id}`)).body.data;
+  assert.equal(detail.supplierCount, 2);
+  assert.deepEqual(detail.suppliers.map((group: { items: unknown[] }) => group.items.length), [2, 1]);
+  assert.equal(detail.suppliers[0].items[0].damageCreditMinor, 200);
+  assert.equal(detail.suppliers[1].items[0].damageCreditMinor, 0);
+  assert.equal(detail.suppliers[0].payableMinor, 9500);
+  assert.equal(detail.suppliers[1].payableMinor, 5100);
+  assert.equal((await request(`/purchases/credit-balance/${firstSupplier.id}`)).body.data.balanceMinor, 200);
+  assert.equal((await request(`/purchases/credit-balance/${secondSupplier.id}`)).body.data.balanceMinor, 0);
+  const history = (await request("/purchases?limit=100")).body.data;
+  const listed = history.find((record: { id: string }) => record.id === invoice.id);
+  assert.equal(listed.payableMinor, 14600);
+  assert.equal(listed.supplierCount, 2);
+  assert.equal(Object.hasOwn(listed, "items"), false);
+  const legacyPurchase = history.find((record: { id: string; supplierCount: number }) => record.id !== invoice.id && record.supplierCount === 1);
+  assert.ok(legacyPurchase);
+  assert.equal((await request(`/purchases/${new Types.ObjectId()}`)).status, 404);
+
+  const rejected = await request("/purchases", "POST", { ...input, idempotencyKey: "daily-multi-failed", suppliers: [
+    { ...input.suppliers[0], creditAppliedMinor: 200 }, { ...input.suppliers[1], creditAppliedMinor: 1 },
+  ] });
+  assert.equal(rejected.status, 400);
+  assert.equal(await Purchase.countDocuments(), countBefore + 1);
+  assert.equal((await request(`/purchases/credit-balance/${firstSupplier.id}`)).body.data.balanceMinor, 200);
 });

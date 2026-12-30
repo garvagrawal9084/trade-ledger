@@ -55,15 +55,22 @@ test("create and update requests never retry after uncertain failures", async t 
   assert.equal(fetch.mock.callCount(), 2);
 });
 
-test("a timed-out save reports a timeout without resubmitting", async t => {
+test("a timed-out save waits longer for writes and reports an unconfirmed timeout without resubmitting", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const fetch = t.mock.method(globalThis, "fetch", (_url, options) => new Promise((_resolve, reject) => {
     options.signal.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
   }));
 
-  const rejected = assert.rejects(requestJson(url, { method: "POST", body: {} }), hasError("REQUEST_TIMEOUT", undefined));
+  let settled = false;
+  const rejected = requestJson(url, { method: "POST", body: {} }).catch(error => {
+    settled = true;
+    throw error;
+  });
   t.mock.timers.tick(15000);
-  await rejected;
+  await Promise.resolve();
+  assert.equal(settled, false);
+  t.mock.timers.tick(15000);
+  await assert.rejects(rejected, error => hasError("REQUEST_TIMEOUT", undefined)(error) && /draft is still here/i.test(error.message));
   assert.equal(fetch.mock.callCount(), 1);
 });
 

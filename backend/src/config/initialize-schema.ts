@@ -10,6 +10,13 @@ export class SchemaInitializationError extends Error {
   }
 }
 
+function previousPurchaseValidator(validator: ReturnType<typeof createCollectionValidator>) {
+  const previous = structuredClone(validator);
+  delete previous.$jsonSchema.properties?.suppliers;
+  delete previous.$jsonSchema.properties?.items?.items?.properties?.supplierId;
+  return previous;
+}
+
 export async function initializeDatabaseSchema() {
   const database = mongoose.connection.db;
   if (!database) throw new SchemaInitializationError("Database connection unavailable.");
@@ -34,7 +41,12 @@ export async function initializeDatabaseSchema() {
       }
     }
 
-    const current = await database.listCollections({ name }, { nameOnly: false }).next();
+    let current = await database.listCollections({ name }, { nameOnly: false }).next();
+    if (name === "purchases" && current && isDeepStrictEqual(current.options?.validator, previousPurchaseValidator(validator)) &&
+      (current.options?.validationAction ?? "error") === "error" && (current.options?.validationLevel ?? "strict") === "strict") {
+      await database.command({ collMod: name, validator, validationAction: "error", validationLevel: "strict" });
+      current = await database.listCollections({ name }, { nameOnly: false }).next();
+    }
     if (
       !current ||
       !isDeepStrictEqual(current.options?.validator, validator) ||
@@ -47,6 +59,16 @@ export async function initializeDatabaseSchema() {
     }
 
     await model.createIndexes();
+    if (name === "purchaseCredits") {
+      const indexes = await database.collection(name).indexes();
+      const oldIndex = indexes.find(index => index.unique && isDeepStrictEqual(index.key, { purchaseId: 1 }));
+      if (oldIndex?.name) {
+        try { await database.collection(name).dropIndex(oldIndex.name); }
+        catch (error) {
+          if (!(error instanceof mongoose.mongo.MongoServerError) || error.code !== 27) throw error;
+        }
+      }
+    }
     console.log(`[database] ${name}: collection validator and indexes ready.`);
   }
 }
