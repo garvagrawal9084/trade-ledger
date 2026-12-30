@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import mongoose, { Types } from "mongoose";
-import { Counter, Product, Purchase, PurchaseCredit, Supplier, SupplierCreditBalance, SupplierProduct } from "../models/index.ts";
+import { Counter, Payment, Product, Purchase, PurchaseCredit, Supplier, SupplierCreditBalance, SupplierProduct } from "../models/index.ts";
 import { decimalAtMost, isNonnegativeDecimal } from "../models/fields.ts";
 import { ApiError, invalidInput } from "../utils/api-error.ts";
+import { computeOutstandingMinor } from "../utils/payment-validation.ts";
 import { calculatePurchaseLine, sumMinorAmounts } from "../utils/purchase-calculation.ts";
 import { parseRecordId, readDiscount, type DiscountInput } from "../validators/master-data.ts";
 
@@ -97,13 +98,16 @@ type PurchaseListRow = PurchaseSnapshotSource & {
   status: string;
   netTotalMinor: number | null;
   credits: { payableMinor: number }[];
+  payments: { allocations: { purchaseId: Types.ObjectId; amountMinor: number }[] }[];
 };
 type PurchaseDetailLean = PurchaseSnapshotSource & {
   _id: Types.ObjectId;
   invoiceNumber: string;
   businessDate: string;
   status: string;
+  currency?: string;
   grossTotalMinor: number | null;
+  damageTotalMinor?: number | null;
   discountTotalMinor: number | null;
   netTotalMinor: number | null;
   items: {
@@ -114,6 +118,10 @@ type PurchaseDetailLean = PurchaseSnapshotSource & {
     quantity: Types.Decimal128;
     damagedQuantity: Types.Decimal128;
     unitPriceMinor: number;
+    less?: { type: "none" | "percentage" | "perUnit" | "fixedLine"; percentage?: Types.Decimal128 | null; amountMinor?: number | null } | null;
+    damageTreatment?: "reportedOnly" | "credited" | null;
+    grossAmountMinor?: number | null;
+    damageDeductionMinor?: number | null;
     discountAmountMinor: number | null;
     totalAmountMinor: number | null;
   }[];
@@ -142,6 +150,29 @@ function supplierSnapshots(purchase: PurchaseSnapshotSource) {
   })) : [{ supplierId: purchase.supplierId?.toString() ?? null, supplierName: purchase.supplierName, supplierInvoiceNumber: purchase.supplierInvoiceNumber ?? null }];
 }
 
+type PurchasePaymentLean = {
+  _id: Types.ObjectId;
+  receiptNumber: string;
+  businessDate: string;
+  supplierId?: Types.ObjectId | null;
+  supplierName?: string | null;
+  amountMinor: number;
+  allocations: { purchaseId: Types.ObjectId; amountMinor: number }[];
+};
+
+function sumAllocatedMinor(
+  payments: readonly { allocations: readonly { purchaseId: Types.ObjectId; amountMinor: number }[] }[],
+  purchaseId: Types.ObjectId,
+) {
+  const amounts: number[] = [];
+  for (const payment of payments) {
+    for (const allocation of payment.allocations) {
+      if (allocation.purchaseId.equals(purchaseId)) amounts.push(allocation.amountMinor);
+    }
+  }
+  return sumMinorAmounts(amounts);
+}
+
 export async function listPurchases(page: number, limit: number) {
   const [purchases, total] = await Promise.all([
     Purchase.aggregate<PurchaseListRow>([
@@ -157,6 +188,18 @@ export async function listPurchases(page: number, limit: number) {
         },
       },
       {
+        $lookup: {
+          from: Payment.collection.name,
+          localField: "_id",
+          foreignField: "allocations.purchaseId",
+          pipeline: [
+            { $match: { status: "recorded" } },
+            { $project: { _id: 0, allocations: 1 } },
+          ],
+          as: "payments",
+        },
+      },
+      {
         $project: {
           invoiceNumber: 1,
           supplierInvoiceNumber: 1,
@@ -167,24 +210,33 @@ export async function listPurchases(page: number, limit: number) {
           status: 1,
           netTotalMinor: 1,
           "credits.payableMinor": 1,
+          payments: 1,
         },
       },
     ]),
     Purchase.countDocuments(),
   ]);
-  return { data: purchases.map(purchase => ({
-    id: purchase._id.toString(), invoiceNumber: purchase.invoiceNumber, supplierInvoiceNumber: purchase.supplierInvoiceNumber ?? null,
-    businessDate: purchase.businessDate, supplierName: purchase.supplierName,
-    supplierCount: supplierSnapshots(purchase).length, status: purchase.status, netTotalMinor: purchase.netTotalMinor,
-    payableMinor: purchase.credits.length ? sumMinorAmounts(purchase.credits.map(credit => credit.payableMinor)) : purchase.netTotalMinor,
-  })), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  return { data: purchases.map(purchase => {
+    const payableMinor = purchase.credits.length ? sumMinorAmounts(purchase.credits.map(credit => credit.payableMinor)) : purchase.netTotalMinor;
+    const paidMinor = sumAllocatedMinor(purchase.payments, purchase._id);
+    const outstandingMinor = payableMinor === null ? null : computeOutstandingMinor(payableMinor, paidMinor);
+    return {
+      id: purchase._id.toString(), invoiceNumber: purchase.invoiceNumber, supplierInvoiceNumber: purchase.supplierInvoiceNumber ?? null,
+      businessDate: purchase.businessDate, supplierName: purchase.supplierName,
+      supplierCount: supplierSnapshots(purchase).length, status: purchase.status, netTotalMinor: purchase.netTotalMinor,
+      payableMinor, paidMinor, outstandingMinor,
+    };
+  }), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
 
 export async function getPurchase(id: string) {
   const purchaseId = new Types.ObjectId(id);
-  const [purchase, credits] = await Promise.all([
+  const [purchase, credits, recordedPayments] = await Promise.all([
     Purchase.findById(purchaseId).lean<PurchaseDetailLean>(),
     PurchaseCredit.find({ purchaseId }).lean<CreditLean[]>(),
+    Payment.find({ status: "recorded", "allocations.purchaseId": purchaseId })
+      .sort({ businessDate: -1, createdAt: -1, _id: -1 })
+      .lean<PurchasePaymentLean[]>(),
   ]);
   if (!purchase) throw new ApiError(404, "NOT_FOUND", "Purchase invoice not found.");
   const suppliers = supplierSnapshots(purchase).map(supplier => {
@@ -192,19 +244,42 @@ export async function getPurchase(id: string) {
     const items = purchase.items.filter(line => !purchase.suppliers?.length || line.supplierId?.toString() === supplier.supplierId)
       .map(line => ({ supplierId: supplier.supplierId, productId: line.productId.toString(), productName: line.productName, unit: line.unit ?? null,
         quantity: line.quantity.toString(), damagedQuantity: line.damagedQuantity.toString(), unitPriceMinor: line.unitPriceMinor,
+        less: line.less
+          ? { type: line.less.type, percentage: line.less.percentage?.toString() ?? null, amountMinor: line.less.amountMinor ?? null }
+          : null,
+        damageTreatment: line.damageTreatment ?? null,
+        grossAmountMinor: line.grossAmountMinor ?? null,
+        damageDeductionMinor: line.damageDeductionMinor ?? null,
         discountAmountMinor: line.discountAmountMinor, totalAmountMinor: line.totalAmountMinor,
         damageCreditMinor: credit?.lines.find(item => item.productId.equals(line.productId))?.creditMinor ?? 0 }));
     const netTotalMinor = items.some(line => line.totalAmountMinor == null) ? null : sumMinorAmounts(items.map(line => line.totalAmountMinor!));
+    const payableMinor = credit?.payableMinor ?? netTotalMinor;
+    const supplierPayments = recordedPayments.filter(payment => payment.supplierId?.toString() === supplier.supplierId);
+    const paidMinor = sumAllocatedMinor(supplierPayments, purchaseId);
+    const outstandingMinor = payableMinor === null ? null : computeOutstandingMinor(payableMinor, paidMinor);
     return { ...supplier, items, netTotalMinor, creditEarnedMinor: credit?.earnedMinor ?? 0, creditAppliedMinor: credit?.appliedMinor ?? 0,
-      payableMinor: credit?.payableMinor ?? netTotalMinor, creditBalanceMinor: credit?.balanceAfterMinor ?? null };
+      payableMinor, paidMinor, outstandingMinor, creditBalanceMinor: credit?.balanceAfterMinor ?? null };
   });
   const totals = creditTotals(credits);
+  const payableMinor = credits.length ? totals.payableMinor : purchase.netTotalMinor;
+  const paidMinor = sumAllocatedMinor(recordedPayments, purchaseId);
+  const outstandingMinor = payableMinor === null ? null : computeOutstandingMinor(payableMinor, paidMinor);
+  const payments = recordedPayments.map(payment => ({
+    id: payment._id.toString(),
+    receiptNumber: payment.receiptNumber,
+    businessDate: payment.businessDate,
+    supplierId: payment.supplierId?.toString() ?? null,
+    supplierName: payment.supplierName ?? null,
+    amountMinor: payment.amountMinor,
+    allocatedMinor: sumMinorAmounts(payment.allocations.filter(entry => entry.purchaseId.equals(purchaseId)).map(entry => entry.amountMinor)),
+  }));
   return {
     id: purchase._id.toString(), invoiceNumber: purchase.invoiceNumber, businessDate: purchase.businessDate, supplierName: purchase.supplierName,
     supplierCount: suppliers.length, supplierInvoiceNumber: purchase.supplierInvoiceNumber ?? null, status: purchase.status,
-    grossTotalMinor: purchase.grossTotalMinor, discountTotalMinor: purchase.discountTotalMinor, netTotalMinor: purchase.netTotalMinor,
-    payableMinor: credits.length ? totals.payableMinor : purchase.netTotalMinor, creditEarnedMinor: totals.creditEarnedMinor,
-    creditAppliedMinor: totals.creditAppliedMinor, suppliers, items: suppliers.flatMap(supplier => supplier.items),
+    grossTotalMinor: purchase.grossTotalMinor, damageTotalMinor: purchase.damageTotalMinor ?? null, discountTotalMinor: purchase.discountTotalMinor, netTotalMinor: purchase.netTotalMinor,
+    currency: purchase.currency ?? "INR",
+    payableMinor, paidMinor, outstandingMinor, creditEarnedMinor: totals.creditEarnedMinor,
+    creditAppliedMinor: totals.creditAppliedMinor, suppliers, payments, items: suppliers.flatMap(supplier => supplier.items),
   };
 }
 
@@ -212,7 +287,8 @@ function formatPurchaseResult(purchase: PurchaseDocument, credits: CreditDocumen
   const suppliers = supplierSnapshots(purchase);
   return { id: purchase.id, invoiceNumber: purchase.invoiceNumber, supplierInvoiceNumber: purchase.supplierInvoiceNumber ?? null,
     businessDate: purchase.businessDate, supplierName: purchase.supplierName,
-    grossTotalMinor: purchase.grossTotalMinor, discountTotalMinor: purchase.discountTotalMinor, netTotalMinor: purchase.netTotalMinor,
+    grossTotalMinor: purchase.grossTotalMinor, damageTotalMinor: purchase.damageTotalMinor ?? null, discountTotalMinor: purchase.discountTotalMinor, netTotalMinor: purchase.netTotalMinor,
+    currency: purchase.currency ?? "INR",
     ...creditTotals(credits), suppliers: suppliers.map(supplier => {
       const credit = credits.find(item => item.supplierId.toString() === supplier.supplierId)!;
       return { ...supplier, payableMinor: credit.payableMinor, creditBalanceMinor: credit.balanceAfterMinor };
