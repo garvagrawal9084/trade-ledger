@@ -245,3 +245,21 @@ test("HTTP errors reject invalid payloads, IDs and query values", async () => {
   });
   assert.equal(unsupported.status, 415);
 });
+
+test("web API requests allow the configured local origin only", async () => {
+  const allowed = await fetch(`${baseUrl}/products`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: "http://localhost:8081",
+      "Access-Control-Request-Method": "PATCH",
+      "Access-Control-Request-Headers": "Content-Type",
+    },
+  });
+  assert.equal(allowed.status, 204);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), "http://localhost:8081");
+
+  const unknown = await fetch(`${baseUrl}/products`, {
+    headers: { Origin: "https://unconfigured.example" },
+  });
+  assert.equal(unknown.headers.get("Access-Control-Allow-Origin"), null);
+});

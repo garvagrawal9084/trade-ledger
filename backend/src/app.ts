@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import mongoose from "mongoose";
+import { ensureDatabaseConnected } from "./config/database.ts";
 import { errorHandler } from "./middleware/error-handler.ts";
 import { createMasterDataRouter } from "./routes/master-data-routes.ts";
 import { driverService } from "./services/driver-service.ts";
@@ -9,10 +10,17 @@ import { supplierService } from "./services/supplier-service.ts";
 import { ApiError } from "./utils/api-error.ts";
 import { parseDirectoryInput, parseProductInput } from "./validators/master-data.ts";
 
-export function createApp() {
+export function createApp({ connectOnRequest = false } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.set("query parser", "simple");
+
+  const allowedOrigins = new Set(
+    (process.env.CORS_ORIGINS ?? "http://localhost:8081,http://127.0.0.1:8081")
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+  );
 
   app.use((request, response, next) => {
     const requestId = randomUUID();
@@ -25,7 +33,33 @@ export function createApp() {
     response.setHeader("Cache-Control", "no-store");
     next();
   });
+
+  app.use((request, response, next) => {
+    const origin = request.get("Origin");
+    if (origin && allowedOrigins.has(origin)) {
+      response.vary("Origin");
+      response.setHeader("Access-Control-Allow-Origin", origin);
+      response.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
+      response.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      if (request.method === "OPTIONS") {
+        response.sendStatus(204);
+        return;
+      }
+    }
+    next();
+  });
   app.use(express.json({ limit: "32kb" }));
+
+  app.get("/", (_request, response) => {
+    response.json({ data: { service: "billing-api", status: "ok" } });
+  });
+
+  if (connectOnRequest) {
+    app.use(["/health", "/products", "/suppliers", "/drivers"], async (_request, _response, next) => {
+      await ensureDatabaseConnected();
+      next();
+    });
+  }
 
   app.get("/health", async (_request, response) => {
     const database = mongoose.connection.db;
@@ -47,3 +81,8 @@ export function createApp() {
 
   return app;
 }
+
+// Vercel imports the application and manages the HTTP listener.
+const app = createApp({ connectOnRequest: true });
+
+export default app;

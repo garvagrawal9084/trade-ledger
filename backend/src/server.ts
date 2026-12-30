@@ -17,7 +17,7 @@ async function disconnectSafely() {
 
 async function startServer() {
   try {
-    const host = process.env.HOST || "127.0.0.1";
+    const host = process.argv.includes("--lan") ? "0.0.0.0" : process.env.HOST || "127.0.0.1";
     const port = Number(process.env.PORT ?? "3000");
 
     if (!Number.isInteger(port) || port < 1 || port > 65535) {

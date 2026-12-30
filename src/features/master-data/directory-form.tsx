@@ -1,0 +1,55 @@
+import { useState } from "react";
+import type { Href } from "expo-router";
+import { Text, View } from "react-native";
+import { ActiveField } from "@/components/ui/active-field";
+import { FormField } from "@/components/ui/form-field";
+import type { DirectoryInput, MasterDataApi, MasterRecord } from "./api";
+import { EditorLoadState, FormFrame } from "./form-frame";
+import { useRecordEditor } from "./use-record-editor";
+
+const initialDraft = { name: "", active: true };
+
+function fromRecord(record: MasterRecord): DirectoryInput {
+  return { name: record.name, active: record.active };
+}
+
+type Props = {
+  api: MasterDataApi<MasterRecord, DirectoryInput>;
+  id?: string;
+  singular: string;
+  returnHref: Href;
+};
+
+export function DirectoryForm({ api, id, singular, returnHref }: Props) {
+  const editor = useRecordEditor({ api, id, singular, returnHref, initialDraft, fromRecord });
+  const [nameError, setNameError] = useState<string | undefined>();
+
+  if (editor.state.kind !== "ready") {
+    return <EditorLoadState singular={singular} message={editor.state.kind === "error" ? editor.state.message : undefined} onRetry={editor.retry} />;
+  }
+
+  const { values, original } = editor.state;
+
+  function onSave() {
+    const name = values.name.trim();
+    if (!name) {
+      setNameError("Enter a name.");
+      return;
+    }
+    setNameError(undefined);
+    editor.submit({ ...values, name }, { ...original, name: original.name.trim() });
+  }
+
+  return (
+    <FormFrame label={id ? "Save changes" : `Add ${singular}`} saving={editor.saving}
+      disabled={!!id && !editor.dirty} error={editor.saveError} onSave={onSave} onCancel={editor.leave}>
+      <View className="gap-4">
+        <Text className="text-lg font-semibold text-ink dark:text-ink-dark">{singular === "supplier" ? "Supplier details" : "Driver details"}</Text>
+        <FormField label="Name" placeholder={singular === "supplier" ? "Company or supplier name" : "Driver name"}
+          value={values.name} autoCapitalize="words" returnKeyType="done" editable={!editor.saving}
+          error={nameError} testID="record-name" onChangeText={value => { setNameError(undefined); editor.change("name", value); }} />
+      </View>
+      <ActiveField active={values.active} onChange={value => editor.change("active", value)} disabled={editor.saving} />
+    </FormFrame>
+  );
+}

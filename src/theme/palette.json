@@ -1,0 +1,11 @@
+{
+  "canvas": { "DEFAULT": "#F4F7F6", "dark": "#111C1A" },
+  "panel": { "DEFAULT": "#FFFFFF", "dark": "#1C2926" },
+  "ink": { "DEFAULT": "#172A25", "dark": "#EEF6F2" },
+  "muted": { "DEFAULT": "#52655D", "dark": "#ACBFB5" },
+  "line": { "DEFAULT": "#DCE5E0", "dark": "#374C43" },
+  "accent": { "DEFAULT": "#156B55", "dark": "#85D8B4" },
+  "accentsoft": { "DEFAULT": "#E5F2EB", "dark": "#23483B" },
+  "danger": { "DEFAULT": "#A32D36", "dark": "#FFB4B8" },
+  "dangersoft": { "DEFAULT": "#FFF0F0", "dark": "#482B30" }
+}

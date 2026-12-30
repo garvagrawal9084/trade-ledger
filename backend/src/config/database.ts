@@ -31,6 +31,18 @@ export async function connectDatabase() {
   });
 }
 
+let pendingConnection: ReturnType<typeof connectDatabase> | undefined;
+
+export async function ensureDatabaseConnected() {
+  if (mongoose.connection.readyState === 1) return;
+
+  pendingConnection ??= connectDatabase().finally(() => {
+    pendingConnection = undefined;
+  });
+
+  await pendingConnection;
+}
+
 export async function disconnectDatabase() {
   await mongoose.disconnect();
 }

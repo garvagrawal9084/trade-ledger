@@ -26,7 +26,7 @@ The project also has the standard Expo ESLint configuration, generated during th
 
 ## MongoDB Atlas database connection
 
-The project uses MongoDB Atlas Free as its cloud database. The separate Node.js backend uses Mongoose to connect to Atlas. The Expo application will use the backend APIs when the mobile feature screens are implemented.
+The project uses MongoDB Atlas Free as its cloud database. The separate Node.js backend uses Mongoose to connect to Atlas. The Expo product catalog, supplier and driver screens use the backend's master-data APIs.
 
 The backend reads its credentials from `backend/.env`. A safe template is available at `backend/.env.example`.
 
@@ -96,4 +96,33 @@ The integration suite creates its own randomly named temporary database in the c
 
 Verification passed for ten automated validation tests, two Atlas integration tests and the four read-only requests (`/health`, `/products`, `/suppliers` and `/drivers`) on the configured database. All eight configured collection validators matched their definitions, and all eight collections remained empty after testing.
 
-The APIs are currently intended for local development. Product currency changes, financial calculation policies, public deployment and authentication remain subject to confirmed business requirements. The mobile catalog and directory screens have yet to be connected to these endpoints.
+The APIs are currently intended for local development. Product currency changes, financial calculation policies, public deployment and authentication remain subject to confirmed business requirements.
+
+## Product catalog, supplier and driver screens
+
+The mobile app's current home screen is a management hub linking to three implemented master-data areas. The list and form routes live under `src/app/purchases/products/`, `src/app/purchases/suppliers/` and `src/app/sales/drivers/`. They are positioned under their planned purchase and sales domains. The full five-tab dashboard navigation will be added as its remaining features are implemented.
+
+Each area loads real backend records, supports debounced name search, active-status filtering, server-side pagination, pull-to-refresh, creation and partial edits. Forms preserve draft values after unsuccessful requests, prevent repeated taps while saving and confirm deactivation and unsaved changes. Products expose explicit default discount modes. Rupee inputs are converted to integer paise with exact integer arithmetic, and percentage values are passed as decimal strings. The API returns stable IDs and record timestamps. No master-data edit changes an existing transaction snapshot.
+
+The shared HTTP client in `src/services/api.ts` handles JSON responses, request timeouts, cancellation, error messages and sanitized request diagnostics. Resource-specific API modules and screen state are under `src/features/`. NativeWind provides reusable layout and theme styles. The Expo UI package provides the native status switch and discount picker. The root layout follows device appearance on mobile and synchronizes NativeWind's dark-mode class with appearance on web.
+
+### Local connection
+
+For development on a phone connected to the same trusted local network as the Mac, start the backend with its explicitly enabled LAN listener:
+
+```sh
+cd backend
+npm run dev:lan
+```
+
+Start Expo from the project root in a separate terminal:
+
+```sh
+npx @expo/agent-cli start
+```
+
+The development client uses Metro's host address with the default backend port `3000`. A custom API address can be set in the ignored root `.env.local` using `EXPO_PUBLIC_API_URL`. For local web development, `npm start` in `backend/` keeps the backend on loopback. The web client can connect from the configured `CORS_ORIGINS` (default `http://localhost:8081` and `http://127.0.0.1:8081`). A release build requires an explicit HTTPS backend URL. Do not expose the unauthenticated development backend to an untrusted network.
+
+### Validation
+
+Use `npm run test:frontend` for exact amount conversion, percentage validation and API URL tests. Backend validation and integration checks are run from the backend directory. The frontend was verified in a headless web browser against an isolated temporary Atlas database. Creation, editing, deactivation, filtering and recovery from a failed save were exercised, and the test database was removed afterward. A read-only database check confirmed the configured application's eight collections remained empty. Frontend and backend TypeScript checks, lint, automated tests and Android, iOS and web bundling passed. Native runtime testing was deferred to respect the user's instruction to keep the emulator closed.

@@ -14,6 +14,9 @@
 - Express backend with product, supplier and driver listing, search, pagination, creation, retrieval, partial updates and deactivation APIs.
 - Strict API request validation, optimistic concurrency for master-data edits, sanitized error logging, and database health endpoint.
 - Master-data API contract and isolated Atlas integration tests covering creation, retrieval, validation, edits, deactivation and preservation of transaction history.
+- Mobile product catalog, supplier and delivery driver lists with search, active-status filters, pagination, and create/edit forms connected to the backend APIs.
+- Exact rupee-to-paise form conversion, explicit discount modes, protected drafts, deactivation confirmation and API error recovery.
+- Shared NativeWind color palette, accessible management navigation, a centralized HTTP client, and local-network development configuration.
 
 ### Fixed
 

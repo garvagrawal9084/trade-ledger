@@ -10,7 +10,7 @@ TradeLedger is a mobile-first business management application designed to stream
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![MongoDB Atlas](https://img.shields.io/badge/MongoDB_Atlas-00684A?style=flat-square&logo=mongodb&logoColor=white)
 
-> **Project status:** Under development. The mobile foundation, MongoDB schema and backend master-data APIs are implemented. Transaction features and mobile workflows are planned.
+> **Project status:** Under development. The mobile foundation, MongoDB schema, and connected product, supplier and driver management screens are implemented. Transaction and reporting workflows are planned.
 
 ## Overview
 
@@ -260,7 +260,7 @@ PORT=3000
 ```
 
 ```dotenv
-# mobile/.env.example
+# .env.example (optional API URL override for local development)
 EXPO_PUBLIC_API_URL=
 ```
 
@@ -278,12 +278,14 @@ npm start
 
 See the [database schema](docs/DATABASE_SCHEMA.md) and [master-data API contract](docs/MASTER_DATA_API.md). The backend defaults to local development on `http://127.0.0.1:3000`.
 
+For a physical phone on the same trusted local network, run `npm run dev:lan` in `backend/`, then `npx @expo/agent-cli start` from the project root. The frontend uses the development machine's network address automatically. Set `EXPO_PUBLIC_API_URL` in `.env.local` when using a different backend address.
+
 ## Development Roadmap
 
 - [x] Initialize mobile and backend projects
 - [x] Configure MongoDB Atlas and Mongoose
 - [x] Implement product, supplier and driver management APIs
-- [ ] Implement mobile product, supplier and driver management screens
+- [x] Implement mobile product, supplier and driver management screens connected to the backend
 - [ ] Implement daily purchase records and invoice calculations
 - [ ] Implement payment records and printable receipts
 - [ ] Implement daily product dispatch
