@@ -110,7 +110,7 @@ The shared HTTP client in `src/services/api.ts` handles JSON responses, request 
 
 The mobile app is configured to use the deployed Vercel HTTPS API through `EXPO_PUBLIC_API_URL` in the ignored root `.env.local` file. This explicitly configured address takes precedence over Metro's development host, so Expo Go and locally exported release bundles connect to the hosted service without starting the local Express server. The public base URL is resolved centrally and no database credentials are placed in the app.
 
-Copy `.env.example` to `.env.local` on a new development machine and set `EXPO_PUBLIC_API_URL` to the deployed HTTPS backend address. For a cloud release build, configure that variable in the build environment. Reload the app after changing the value. See the [Expo environment variables guide](https://docs.expo.dev/guides/environment-variables/) for configuration behavior.
+Copy `.env.example` to `.env.local` on a new development machine and set `EXPO_PUBLIC_API_URL` to the deployed HTTPS backend address. The app is linked to an EAS project through `app.json`, and its production environment contains the same public API variable with plain-text visibility. Cloud release builds using that environment receive the configured backend address. Reload the app after changing the local value. See the [Expo environment variables guide](https://docs.expo.dev/guides/environment-variables/) and [EAS environment variables guide](https://docs.expo.dev/eas/environment-variables/) for configuration behavior.
 
 ### Local connection
 

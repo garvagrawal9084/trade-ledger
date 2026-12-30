@@ -38,6 +38,12 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "ece032a0-9e01-463b-af19-d68cdea49e02"
+      }
+    },
+    "owner": "garv_agrawal"
   }
 }

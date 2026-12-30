@@ -18,6 +18,7 @@
 - Exact rupee-to-paise form conversion, explicit discount modes, protected drafts, deactivation confirmation and API error recovery.
 - Shared NativeWind color palette, accessible management navigation, a centralized HTTP client, and local-network development configuration.
 - Hosted Vercel API configuration for the mobile client through `EXPO_PUBLIC_API_URL`, with successful live health and master-data API verification.
+- Linked the mobile app to its EAS project and configured the production build's public API URL.
 
 ### Fixed
 
