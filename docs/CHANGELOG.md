@@ -23,3 +23,4 @@
 ### Fixed
 
 - TypeScript no longer checks the archived starter example against the active app's source aliases.
+- Temporary network and service failures now trigger a single retry of read-only API requests. Request timeouts have a separate error message, and uncertain saves preserve draft values.

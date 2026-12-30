@@ -100,7 +100,7 @@ export function useRecordEditor<T extends MasterRecord, Input extends object, Dr
       leave();
     } catch (error) {
       const uncertain = error instanceof ApiError &&
-        (error.code === "NETWORK_ERROR" || error.code === "INVALID_RESPONSE" || (error.status ?? 0) >= 500);
+        (error.code === "NETWORK_ERROR" || error.code === "REQUEST_TIMEOUT" || error.code === "INVALID_RESPONSE" || error.status === 408 || (error.status ?? 0) >= 500);
       setSaveError(uncertain
         ? "The save could not be confirmed. Check the record list before submitting again. Your entries are still here."
         : errorMessage(error));
