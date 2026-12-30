@@ -43,7 +43,7 @@ npm run typecheck
 
 The connection check opens a Mongoose connection, sends a MongoDB `ping` command and closes the connection. It does not insert business records or create collections. A failed connection produces an error exit code and a sanitized log entry.
 
-The actual environment file and the downloaded Atlas credentials file are excluded from Git. Credentials belong only in the backend environment. Production backend hosting, backups and transaction APIs are subsequent implementation steps.
+The actual environment file and the downloaded Atlas credentials file are excluded from Git. Credentials belong only in the backend environment. The deployed Vercel backend reads its Atlas credentials from the project environment. Backups, authentication and transaction APIs remain subsequent implementation steps.
 
 ### References
 
@@ -96,7 +96,7 @@ The integration suite creates its own randomly named temporary database in the c
 
 Verification passed for ten automated validation tests, two Atlas integration tests and the four read-only requests (`/health`, `/products`, `/suppliers` and `/drivers`) on the configured database. All eight configured collection validators matched their definitions, and all eight collections remained empty after testing.
 
-The APIs are currently intended for local development. Product currency changes, financial calculation policies, public deployment and authentication remain subject to confirmed business requirements.
+The APIs are deployed to Vercel for development and integration testing. Product currency changes, financial calculation policies and authentication remain subject to confirmed business requirements. The hosted endpoints must be protected before real business use.
 
 ## Product catalog, supplier and driver screens
 
@@ -105,6 +105,12 @@ The mobile app's current home screen is a management hub linking to three implem
 Each area loads real backend records, supports debounced name search, active-status filtering, server-side pagination, pull-to-refresh, creation and partial edits. Forms preserve draft values after unsuccessful requests, prevent repeated taps while saving and confirm deactivation and unsaved changes. Products expose explicit default discount modes. Rupee inputs are converted to integer paise with exact integer arithmetic, and percentage values are passed as decimal strings. The API returns stable IDs and record timestamps. No master-data edit changes an existing transaction snapshot.
 
 The shared HTTP client in `src/services/api.ts` handles JSON responses, request timeouts, cancellation, error messages and sanitized request diagnostics. Resource-specific API modules and screen state are under `src/features/`. NativeWind provides reusable layout and theme styles. The Expo UI package provides the native status switch and discount picker. The root layout follows device appearance on mobile and synchronizes NativeWind's dark-mode class with appearance on web.
+
+### Hosted backend connection
+
+The mobile app is configured to use the deployed Vercel HTTPS API through `EXPO_PUBLIC_API_URL` in the ignored root `.env.local` file. This explicitly configured address takes precedence over Metro's development host, so Expo Go and locally exported release bundles connect to the hosted service without starting the local Express server. The public base URL is resolved centrally and no database credentials are placed in the app.
+
+Copy `.env.example` to `.env.local` on a new development machine and set `EXPO_PUBLIC_API_URL` to the deployed HTTPS backend address. For a cloud release build, configure that variable in the build environment. Reload the app after changing the value. See the [Expo environment variables guide](https://docs.expo.dev/guides/environment-variables/) for configuration behavior.
 
 ### Local connection
 
@@ -121,8 +127,10 @@ Start Expo from the project root in a separate terminal:
 npx @expo/agent-cli start
 ```
 
-The development client uses Metro's host address with the default backend port `3000`. A custom API address can be set in the ignored root `.env.local` using `EXPO_PUBLIC_API_URL`. For local web development, `npm start` in `backend/` keeps the backend on loopback. The web client can connect from the configured `CORS_ORIGINS` (default `http://localhost:8081` and `http://127.0.0.1:8081`). A release build requires an explicit HTTPS backend URL. Do not expose the unauthenticated development backend to an untrusted network.
+When `EXPO_PUBLIC_API_URL` is empty, the development client uses Metro's host address with the default backend port `3000`. For local web development, `npm start` in `backend/` keeps the backend on loopback. The web client can connect from the configured `CORS_ORIGINS` (default `http://localhost:8081` and `http://127.0.0.1:8081`). A release build requires an explicit HTTPS backend URL. Do not expose the unauthenticated development backend to an untrusted network.
 
 ### Validation
 
 Use `npm run test:frontend` for exact amount conversion, percentage validation and API URL tests. Backend validation and integration checks are run from the backend directory. The frontend was verified in a headless web browser against an isolated temporary Atlas database. Creation, editing, deactivation, filtering and recovery from a failed save were exercised, and the test database was removed afterward. A read-only database check confirmed the configured application's eight collections remained empty. Frontend and backend TypeScript checks, lint, automated tests and Android, iOS and web bundling passed. Native runtime testing was deferred to respect the user's instruction to keep the emulator closed.
+
+Hosted connection verification used the frontend API modules without a device. The health endpoint confirmed Atlas connectivity, and product, supplier and driver list responses were decoded successfully. Missing-record retrieval returned the expected `404`, and invalid creation and update payloads returned `400` validation errors. No live records were created or updated. The three frontend automated tests, typecheck and lint passed. Android, iOS and web exports were also verified to contain the configured hosted URL. Native runtime testing remains deferred.

@@ -238,7 +238,7 @@ TradeLedger/
 
 ## Getting Started
 
-The mobile foundation and local backend can be run during development.
+The mobile foundation can connect to the hosted Vercel backend or run against a local backend during development.
 
 ### Development prerequisites
 
@@ -260,11 +260,11 @@ PORT=3000
 ```
 
 ```dotenv
-# .env.example (optional API URL override for local development)
+# .env.example (hosted API URL configuration)
 EXPO_PUBLIC_API_URL=
 ```
 
-The public API URL is used when the mobile client is connected. Keep database credentials exclusively in the backend environment and out of Git.
+Copy `.env.example` to the root `.env.local` and set `EXPO_PUBLIC_API_URL` to the deployed HTTPS backend address. Start Expo with `npx @expo/agent-cli start` and connect your phone using Expo Go. The local backend is unnecessary when the hosted API is configured. Keep database credentials exclusively in the backend environment and out of Git.
 
 ### Run the backend
 
@@ -278,7 +278,7 @@ npm start
 
 See the [database schema](docs/DATABASE_SCHEMA.md) and [master-data API contract](docs/MASTER_DATA_API.md). The backend defaults to local development on `http://127.0.0.1:3000`.
 
-For a physical phone on the same trusted local network, run `npm run dev:lan` in `backend/`, then `npx @expo/agent-cli start` from the project root. The frontend uses the development machine's network address automatically. Set `EXPO_PUBLIC_API_URL` in `.env.local` when using a different backend address.
+To use the local backend on a physical phone connected to the same trusted network, leave `EXPO_PUBLIC_API_URL` empty, run `npm run dev:lan` in `backend/`, then `npx @expo/agent-cli start` from the project root. The frontend uses the development machine's network address automatically.
 
 ## Development Roadmap
 

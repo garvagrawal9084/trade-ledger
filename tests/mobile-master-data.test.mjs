@@ -29,6 +29,7 @@ test("percentage text keeps its original precision and rejects values over 100",
 test("API URL configuration supports a local development host and requires HTTPS for releases", () => {
   assert.equal(resolveApiUrl(undefined, true, "192.168.1.4:8081"), "http://192.168.1.4:3000");
   assert.equal(resolveApiUrl(undefined, true, "localhost"), "http://localhost:3000");
+  assert.equal(resolveApiUrl("https://example.com/", true, "192.168.1.4:8081"), "https://example.com");
   assert.equal(resolveApiUrl("https://example.com/", false), "https://example.com");
   assert.throws(() => resolveApiUrl("http://example.com", false));
   assert.throws(() => resolveApiUrl(undefined, false));

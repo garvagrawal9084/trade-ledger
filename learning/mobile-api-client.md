@@ -6,7 +6,7 @@ The Expo application communicates with the Express backend using HTTP requests. 
 
 `src/services/api.ts` is the shared HTTP client. It resolves the public backend URL, sends and parses JSON, enforces a request timeout, passes abort signals to the network request, and converts backend failures into error messages that screens can display.
 
-During development, the client uses the host of Metro with backend port `3000`. `EXPO_PUBLIC_API_URL` can override this value. Released builds require an explicit HTTPS API URL.
+The configured `EXPO_PUBLIC_API_URL` in the project's root `.env.local` points the client to its hosted HTTPS backend. Expo reads the variable during bundling, and the API client uses it in both development and release mode. When the variable is empty in development, the client uses Metro's host with backend port `3000`. Released builds require an explicit HTTPS URL. Cloud builds need the same variable in their build environment.
 
 Each feature has a typed API module. For example:
 
