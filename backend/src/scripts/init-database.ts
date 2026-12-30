@@ -9,7 +9,7 @@ async function initializeDatabase() {
   try {
     await connectDatabase();
     await initializeDatabaseSchema();
-    console.log("All eight application collections are initialized.");
+    console.log("All application collections are initialized.");
   } catch (error) {
     const detail =
       error instanceof DatabaseConfigError || error instanceof SchemaInitializationError

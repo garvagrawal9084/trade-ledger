@@ -20,11 +20,11 @@ function ensureJson(request: Request) {
   }
 }
 
-export function createMasterDataRouter(service: MasterDataService, parseInput: InputParser) {
+export function createMasterDataRouter(service: MasterDataService, parseInput: InputParser, parseQuery = parseListOptions) {
   const router = Router();
 
   router.get("/", async (request, response) => {
-    const options = parseListOptions(request.query);
+    const options = parseQuery(request.query);
     response.json(await service.list(options));
   });
 

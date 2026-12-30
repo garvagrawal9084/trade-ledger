@@ -263,3 +263,35 @@ test("web API requests allow the configured local origin only", async () => {
   });
   assert.equal(unknown.headers.get("Access-Control-Allow-Origin"), null);
 });
+
+test("supplier-specific prices and purchase credits preserve invoices and prevent duplicate credits", async () => {
+  const supplier = (await request("/suppliers", "POST", { name: "Credit supplier A" })).body.data;
+  const other = (await request("/suppliers", "POST", { name: "Credit supplier B" })).body.data;
+  const product = (await request("/products", "POST", { name: "Credit test product", defaultPurchasePriceMinor: 10000, defaultSalePriceMinor: 12000 })).body.data;
+  const less = { type: "percentage", percentage: "10" };
+  const firstPrice = await request("/supplier-products", "POST", { supplierId: supplier.id, productId: product.id, purchasePriceMinor: 10000, less });
+  assert.equal(firstPrice.status, 201);
+  assert.equal((await request("/supplier-products", "POST", { supplierId: other.id, productId: product.id, purchasePriceMinor: 9000, less: { type: "none" } })).status, 201);
+  const prices = await request(`/supplier-products?supplierId=${supplier.id}&status=active`);
+  assert.equal(prices.body.data.length, 1);
+  assert.equal(prices.body.data[0].purchasePriceMinor, 10000);
+  const input = { businessDate: "2026-12-30", supplierId: supplier.id, idempotencyKey: "purchase-credit-first", creditAppliedMinor: 0,
+    items: [{ productId: product.id, quantity: "10", damagedQuantity: "2", unitPriceMinor: 10000, less, damageCreditMinor: 18000 }] };
+  const first = await request("/purchases", "POST", input);
+  assert.equal(first.status, 201, JSON.stringify(first.body));
+  assert.equal(first.body.data.netTotalMinor, 90000);
+  assert.equal(first.body.data.payableMinor, 90000);
+  assert.equal(first.body.data.creditBalanceMinor, 18000);
+  const repeat = await request("/purchases", "POST", input);
+  assert.equal(repeat.body.data.id, first.body.data.id);
+  assert.equal((await request(`/purchases/credit-balance/${supplier.id}`)).body.data.balanceMinor, 18000);
+  const second = await request("/purchases", "POST", { ...input, idempotencyKey: "purchase-credit-second", creditAppliedMinor: 10000, items: [{ ...input.items[0], damagedQuantity: "0", damageCreditMinor: 0 }] });
+  assert.equal(second.status, 201, JSON.stringify(second.body));
+  assert.equal(second.body.data.payableMinor, 80000);
+  assert.equal(second.body.data.creditBalanceMinor, 8000);
+  assert.equal((await request("/purchases", "POST", { ...input, idempotencyKey: "purchase-credit-overdraw", creditAppliedMinor: 9000 })).status, 400);
+  assert.equal((await request(`/purchases/credit-balance/${other.id}`)).body.data.balanceMinor, 0);
+  const old = await Purchase.findById(first.body.data.id).orFail();
+  assert.equal(old.items[0].damageDeductionMinor, 0);
+  assert.equal(old.netTotalMinor, 90000);
+});

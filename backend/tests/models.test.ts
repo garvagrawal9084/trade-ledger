@@ -197,7 +197,7 @@ test("payments reject duplicate invoice allocations and amounts exceeding the pa
 test("database schemas and unique transaction indexes are defined", () => {
   assert.deepEqual(
     databaseModels.map((model) => model.collection.name).sort(),
-    ["auditLogs", "counters", "driverSales", "drivers", "payments", "products", "purchases", "suppliers"],
+    ["auditLogs", "counters", "driverSales", "drivers", "payments", "products", "purchaseCredits", "purchases", "supplierCreditBalances", "supplierProducts", "suppliers"],
   );
 
   for (const [model, reference] of [

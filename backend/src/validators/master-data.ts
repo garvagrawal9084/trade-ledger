@@ -9,7 +9,7 @@ type NamedInput = {
   active?: boolean;
 };
 
-type DiscountInput =
+export type DiscountInput =
   | { type: "none"; percentage: null; amountMinor: null }
   | { type: "percentage"; percentage: Types.Decimal128; amountMinor: null }
   | { type: "perUnit" | "fixedLine"; percentage: null; amountMinor: number };
@@ -78,28 +78,28 @@ function requireUpdate(input: Record<string, unknown>, mode: InputMode) {
 
 const maximumPercentage = Types.Decimal128.fromString("100");
 
-function readPercentage(value: unknown) {
+function readPercentage(value: unknown, field: string) {
   // Preserve the decimal input rather than casting it to a JavaScript number.
   if (typeof value !== "string" || !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value)) {
-    throw invalidInput("defaultLess.percentage must be a decimal string.");
+    throw invalidInput(`${field} must be a decimal string.`);
   }
 
   let decimal: Types.Decimal128;
   try {
     decimal = Types.Decimal128.fromString(value);
   } catch {
-    throw invalidInput("defaultLess.percentage is not a valid exact decimal.");
+    throw invalidInput(`${field} is not a valid exact decimal.`);
   }
 
   if (!isNonnegativeDecimal(decimal) || !decimalAtMost(decimal, maximumPercentage)) {
-    throw invalidInput("defaultLess.percentage must be between 0 and 100.");
+    throw invalidInput(`${field} must be between 0 and 100.`);
   }
   return decimal;
 }
 
-function readDiscount(value: unknown): DiscountInput | null {
+export function readDiscount(value: unknown, field = "defaultLess"): DiscountInput | null {
   if (value === null) return null;
-  const input = readObject(value, "defaultLess");
+  const input = readObject(value, field);
   allowFields(input, ["type", "percentage", "amountMinor"]);
 
   switch (input.type) {
@@ -115,7 +115,7 @@ function readDiscount(value: unknown): DiscountInput | null {
       }
       return {
         type: "percentage",
-        percentage: readPercentage(input.percentage),
+        percentage: readPercentage(input.percentage, `${field}.percentage`),
         amountMinor: null,
       };
 
@@ -127,11 +127,11 @@ function readDiscount(value: unknown): DiscountInput | null {
       return {
         type: input.type,
         percentage: null,
-        amountMinor: minorAmount(input.amountMinor, "defaultLess.amountMinor"),
+        amountMinor: minorAmount(input.amountMinor, `${field}.amountMinor`),
       };
 
     default:
-      throw invalidInput("defaultLess.type must be none, percentage, perUnit or fixedLine.");
+      throw invalidInput(`${field}.type must be none, percentage, perUnit or fixedLine.`);
   }
 }
 
@@ -217,4 +217,51 @@ export function parseRecordId(id: unknown) {
     throw invalidInput("id must be a valid MongoDB ObjectId.");
   }
   return id;
+}
+
+export type SupplierProductInput = {
+  supplierId?: string;
+  productId?: string;
+  purchasePriceMinor?: number;
+  less?: DiscountInput;
+  active?: boolean;
+};
+
+export function parseSupplierProductInput(body: unknown, mode: InputMode): SupplierProductInput {
+  const input = readObject(body, "Request body");
+  const allowed = ["purchasePriceMinor", "less", "active"];
+  if (mode === "create") allowed.push("supplierId", "productId");
+  allowFields(input, allowed);
+  requireUpdate(input, mode);
+
+  const result: SupplierProductInput = {};
+  if (mode === "create") {
+    result.supplierId = parseRecordId(input.supplierId);
+    result.productId = parseRecordId(input.productId);
+  }
+  if (mode === "create" || Object.hasOwn(input, "purchasePriceMinor")) {
+    result.purchasePriceMinor = minorAmount(input.purchasePriceMinor, "purchasePriceMinor");
+  }
+  if (mode === "create" || Object.hasOwn(input, "less")) {
+    const less = readDiscount(input.less, "less");
+    if (less === null) throw invalidInput("Choose an explicit LESS type.");
+    result.less = less;
+  }
+  if (Object.hasOwn(input, "active")) {
+    if (typeof input.active !== "boolean") throw invalidInput("active must be a boolean.");
+    result.active = input.active;
+  }
+
+  return result;
+}
+
+export type SupplierProductListOptions = ListOptions & { supplierId?: string; productId?: string };
+
+export function parseSupplierProductListOptions(query: unknown): SupplierProductListOptions {
+  const { supplierId, productId, ...list } = readObject(query, "Query parameters");
+  return {
+    ...parseListOptions(list),
+    ...(supplierId === undefined ? {} : { supplierId: parseRecordId(supplierId) }),
+    ...(productId === undefined ? {} : { productId: parseRecordId(productId) }),
+  };
 }
