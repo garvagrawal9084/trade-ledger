@@ -1,0 +1,279 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, before, test } from "node:test";
+import mongoose, { Types } from "mongoose";
+import { createApp } from "../../src/app.ts";
+import { connectDatabase, disconnectDatabase } from "../../src/config/database.ts";
+import { initializeDatabaseSchema } from "../../src/config/initialize-schema.ts";
+import { AuditLog, DriverSale } from "../../src/models/index.ts";
+
+const testDatabaseName = `billing_dsp_test_${randomBytes(6).toString("hex")}`;
+let server: Server | undefined;
+let baseUrl: string;
+let ownsDatabase = false;
+
+before(async () => {
+  const configuredDatabase = process.env.MONGODB_DB_NAME;
+  assert.notEqual(configuredDatabase, testDatabaseName);
+  process.env.MONGODB_DB_NAME = testDatabaseName;
+  try {
+    await connectDatabase();
+  } finally {
+    if (configuredDatabase === undefined) delete process.env.MONGODB_DB_NAME;
+    else process.env.MONGODB_DB_NAME = configuredDatabase;
+  }
+
+  const database = mongoose.connection.db;
+  assert.ok(database);
+  assert.equal(database.databaseName, testDatabaseName);
+  assert.equal((await database.listCollections({}, { nameOnly: true }).toArray()).length, 0);
+  ownsDatabase = true;
+  await initializeDatabaseSchema();
+
+  server = createApp().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+after(async () => {
+  try {
+    if (server) {
+      await new Promise<void>((resolve, reject) => {
+        server?.close(error => (error ? reject(error) : resolve()));
+      });
+    }
+  } finally {
+    try {
+      if (ownsDatabase) {
+        const database = mongoose.connection.db;
+        assert.ok(database);
+        assert.equal(database.databaseName, testDatabaseName);
+        assert.ok(testDatabaseName.startsWith("billing_dsp_test_"));
+        await database.dropDatabase();
+        assert.equal((await database.listCollections({}, { nameOnly: true }).toArray()).length, 0);
+        console.log("Temporary driver sales Atlas test database removed.");
+      }
+    } finally {
+      await disconnectDatabase();
+    }
+  }
+});
+
+async function request(path: string, method = "GET", body?: unknown) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    signal: AbortSignal.timeout(20000),
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.json(), headers: response.headers };
+}
+
+test("driver dispatches support idempotency, edit while open and finalized, settlement, cancellation and audit logs", async () => {
+  const driverA = (await request("/drivers", "POST", { name: "Ramesh" })).body.data;
+  const driverB = (await request("/drivers", "POST", { name: "Suresh" })).body.data;
+  const whiteBread = (await request("/products", "POST", {
+    name: "White Bread",
+    unit: "pkt",
+    defaultPurchasePriceMinor: 1600,
+    defaultSalePriceMinor: 2000,
+  })).body.data;
+  const brownBread = (await request("/products", "POST", {
+    name: "Brown Bread",
+    unit: "pkt",
+    defaultPurchasePriceMinor: 2400,
+    defaultSalePriceMinor: 3000,
+  })).body.data;
+  const pav = (await request("/products", "POST", {
+    name: "Pav",
+    unit: "pkt",
+    defaultPurchasePriceMinor: 1200,
+    defaultSalePriceMinor: 1500,
+  })).body.data;
+
+  // Create initial dispatch for Ramesh.
+  const createPayload = {
+    businessDate: "2026-12-30",
+    driverId: driverA.id,
+    idempotencyKey: "dsp-ramesh-1",
+    items: [
+      { productId: whiteBread.id, dispatchedQuantity: "50", saleUnitPriceMinor: 2000 },
+    ],
+  };
+  const createRes = await request("/driver-sales", "POST", createPayload);
+  assert.equal(createRes.status, 201, JSON.stringify(createRes.body));
+  const created = createRes.body.data;
+  assert.equal(created.dispatchNumber, "DSP-000001");
+  assert.equal(created.status, "dispatched");
+  assert.equal(created.grossTotalMinor, 100000);
+  assert.equal(created.returnTotalMinor, null);
+  assert.equal(created.netSalesTotalMinor, null);
+  assert.equal(created.items[0].returnedQuantity, null);
+
+  // Idempotent retry returns the same dispatch without duplicating.
+  const retryRes = await request("/driver-sales", "POST", createPayload);
+  assert.equal(retryRes.status, 201);
+  assert.equal(retryRes.body.data.id, created.id);
+  assert.equal(await DriverSale.countDocuments(), 1);
+
+  // Conflicting idempotency key returns 409.
+  assert.equal(
+    (await request("/driver-sales", "POST", { ...createPayload, businessDate: "2026-12-29" })).status,
+    409,
+  );
+
+  // Reject settling with a missing product or excessive return.
+  assert.equal(
+    (await request(`/driver-sales/${created.id}/settle`, "POST", {
+      version: created.version,
+      items: [{ productId: whiteBread.id, returnedQuantity: "51" }],
+    })).status,
+    400,
+  );
+  assert.equal(
+    (await request(`/driver-sales/${created.id}/settle`, "POST", {
+      version: created.version,
+      items: [{ productId: whiteBread.id, returnedQuantity: "0" }],
+    })).status,
+    200,
+  );
+
+  // Create a second dispatch for testing full edit + settle + edit finalized + cancel flow.
+  const secondPayload = {
+    businessDate: "2026-12-30",
+    driverId: driverA.id,
+    idempotencyKey: "dsp-ramesh-2",
+    items: [
+      { productId: whiteBread.id, dispatchedQuantity: "40", saleUnitPriceMinor: 2000 },
+    ],
+  };
+  const second = (await request("/driver-sales", "POST", secondPayload)).body.data;
+  assert.equal(second.dispatchNumber, "DSP-000002");
+
+  // Edit open dispatch: adjust quantity, add Brown Bread, change driver to Suresh.
+  const editOpenRes = await request(`/driver-sales/${second.id}`, "PATCH", {
+    version: second.version,
+    businessDate: "2026-12-30",
+    driverId: driverB.id,
+    items: [
+      { productId: whiteBread.id, dispatchedQuantity: "60", saleUnitPriceMinor: 2100 },
+      { productId: brownBread.id, dispatchedQuantity: "20", saleUnitPriceMinor: 3000 },
+    ],
+  });
+  assert.equal(editOpenRes.status, 200, JSON.stringify(editOpenRes.body));
+  const editedOpen = editOpenRes.body.data;
+  assert.equal(editedOpen.status, "dispatched");
+  assert.equal(editedOpen.driverId, driverB.id);
+  assert.equal(editedOpen.driverName, "Suresh");
+  assert.equal(editedOpen.grossTotalMinor, 60 * 2100 + 20 * 3000);
+  assert.ok(editedOpen.version > second.version);
+  assert.equal(editedOpen.auditLogs.length, 1);
+  assert.equal(editedOpen.auditLogs[0].action, "corrected");
+
+  // Late idempotent retry matches original snapshot preserved in auditLogs.
+  const lateRetry = await request("/driver-sales", "POST", secondPayload);
+  assert.equal(lateRetry.status, 201, JSON.stringify(lateRetry.body));
+  assert.equal(lateRetry.body.data.id, second.id);
+
+  // Stale version rejected.
+  assert.equal(
+    (await request(`/driver-sales/${second.id}/settle`, "POST", {
+      version: second.version,
+      items: [
+        { productId: whiteBread.id, returnedQuantity: "5" },
+        { productId: brownBread.id, returnedQuantity: "0" },
+      ],
+    })).status,
+    409,
+  );
+
+  // Settle open dispatch -> finalized invoice.
+  const settleRes = await request(`/driver-sales/${second.id}/settle`, "POST", {
+    version: editedOpen.version,
+    items: [
+      { productId: whiteBread.id, returnedQuantity: "10" },
+      { productId: brownBread.id, returnedQuantity: "2" },
+    ],
+  });
+  assert.equal(settleRes.status, 200, JSON.stringify(settleRes.body));
+  const settled = settleRes.body.data;
+  assert.equal(settled.status, "finalized");
+  assert.equal(settled.returnTotalMinor, 10 * 2100 + 2 * 3000);
+  assert.equal(settled.netSalesTotalMinor, 50 * 2100 + 18 * 3000);
+  assert.equal(settled.items[0].soldQuantity, "50");
+  assert.equal(settled.items[1].soldQuantity, "18");
+
+  // Rename product and deactivate driver & product; historical invoice stays editable & intact.
+  assert.equal((await request(`/drivers/${driverB.id}`, "PATCH", { name: "Suresh Kumar", active: false })).status, 200);
+  assert.equal((await request(`/products/${brownBread.id}`, "PATCH", { name: "Whole Wheat", active: false })).status, 200);
+
+  // Editing finalized invoice requires a reason.
+  assert.equal(
+    (await request(`/driver-sales/${second.id}`, "PATCH", {
+      version: settled.version,
+      businessDate: "2026-12-30",
+      items: [
+        { productId: whiteBread.id, dispatchedQuantity: "60", returnedQuantity: "8", saleUnitPriceMinor: 2100 },
+        { productId: brownBread.id, dispatchedQuantity: "20", returnedQuantity: "2", saleUnitPriceMinor: 3000 },
+      ],
+    })).status,
+    400,
+  );
+
+  // Edit finalized invoice: change return count, keep deactivated driver & brown bread snapshots, add active Pav.
+  const editFinalRes = await request(`/driver-sales/${second.id}`, "PATCH", {
+    version: settled.version,
+    businessDate: "2026-12-30",
+    driverId: driverB.id,
+    reason: "Recounted returned bread at depot",
+    items: [
+      { productId: whiteBread.id, dispatchedQuantity: "60", returnedQuantity: "8", saleUnitPriceMinor: 2100 },
+      { productId: brownBread.id, dispatchedQuantity: "20", returnedQuantity: "2", saleUnitPriceMinor: 3000 },
+      { productId: pav.id, dispatchedQuantity: "10", returnedQuantity: "0", saleUnitPriceMinor: 1500 },
+    ],
+  });
+  assert.equal(editFinalRes.status, 200, JSON.stringify(editFinalRes.body));
+  const editedFinal = editFinalRes.body.data;
+  assert.equal(editedFinal.driverName, "Suresh");
+  assert.equal(editedFinal.items[1].productName, "Brown Bread");
+  assert.equal(editedFinal.items[2].productName, "Pav");
+  assert.equal(editedFinal.netSalesTotalMinor, 52 * 2100 + 18 * 3000 + 10 * 1500);
+  assert.equal(editedFinal.auditLogs.length, 2);
+  assert.equal(editedFinal.auditLogs[0].reason, "Recounted returned bread at depot");
+
+  // Also test idempotency retry after settle-only (no edit audit log).
+  const firstRetry = await request("/driver-sales", "POST", createPayload);
+  assert.equal(firstRetry.status, 201);
+  assert.equal(firstRetry.body.data.status, "finalized");
+
+  // Cancel invoice writes audit log and blocks further edits/cancels.
+  const cancelRes = await request(`/driver-sales/${second.id}/cancel`, "POST", {
+    reason: "Entered wrong day",
+    version: editedFinal.version,
+  });
+  assert.equal(cancelRes.status, 200, JSON.stringify(cancelRes.body));
+  assert.equal(cancelRes.body.data.status, "cancelled");
+  assert.equal((await request(`/driver-sales/${second.id}/cancel`, "POST", { reason: "Again" })).status, 409);
+  assert.equal(
+    (await request(`/driver-sales/${second.id}`, "PATCH", {
+      version: cancelRes.body.data.version,
+      businessDate: "2026-12-30",
+      reason: "Try editing cancelled",
+      items: [{ productId: whiteBread.id, dispatchedQuantity: "1", returnedQuantity: "0", saleUnitPriceMinor: 2000 }],
+    })).status,
+    409,
+  );
+  assert.equal(
+    await AuditLog.countDocuments({ entityType: "driverSale", entityId: new Types.ObjectId(second.id) }),
+    3,
+  );
+
+  // List filters and 404 checks.
+  assert.equal((await request("/driver-sales?status=finalized")).body.pagination.total, 1);
+  assert.equal((await request("/driver-sales?status=cancelled")).body.pagination.total, 1);
+  assert.equal((await request(`/driver-sales?driverId=${driverA.id}`)).body.pagination.total, 1);
+  assert.equal((await request(`/driver-sales/${new Types.ObjectId()}`)).status, 404);
+});
