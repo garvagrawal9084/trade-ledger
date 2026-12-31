@@ -93,15 +93,15 @@ export function BusinessSettingsScreen() {
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
-        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
       >
-        <Text className="px-1 text-sm leading-5 text-muted dark:text-muted-dark">
+        <Text className="px-1 text-body text-muted dark:text-muted-dark">
           Save your business name, address, and phone number once on this device so you do not have to re-enter them for every invoice or PDF.
         </Text>
 
         {notice ? (
           <View
-            className={`rounded-2xl border px-4 py-3 ${
+            className={`rounded-2xl border px-4 py-4 ${
               notice.kind === "error"
                 ? "border-danger bg-dangersoft dark:border-danger-dark dark:bg-dangersoft-dark"
                 : "border-accentborder bg-accenttint dark:border-accentborder-dark dark:bg-accenttint-dark"
@@ -110,7 +110,7 @@ export function BusinessSettingsScreen() {
           >
             <Text
               accessibilityRole={notice.kind === "error" ? "alert" : "text"}
-              className={`text-sm font-medium ${
+              className={`text-body font-medium ${
                 notice.kind === "error"
                   ? "text-danger dark:text-danger-dark"
                   : "text-accent dark:text-accent-dark"
@@ -142,7 +142,7 @@ export function BusinessSettingsScreen() {
       </ScrollView>
 
       <BottomActionBar>
-        <View className="flex-row gap-3">
+        <View className="flex-row gap-4">
           {dirty ? (
             <ActionButton
               label="Discard"

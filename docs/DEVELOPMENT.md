@@ -243,3 +243,34 @@ Known limitations:
 - Damaged bread returns from retailers and supplier handover credits are deferred to Phase 2.
 - PDF printing for driver dispatches/invoices is not yet wired into this phase.
 - Runtime checks on physical devices/simulators remain deferred until tested on a device.
+
+## Crate packaging for products and purchases
+
+Products can now be configured with `unit: "crate"` and a positive integer `piecesPerCrate` (for example, `1 crate = 12 pcs`), alongside `Pieces` (`unit: "piece"`) and `Other` (custom unit strings such as `box` or `packet`).
+
+### Rules & storage
+
+- Prices (`defaultPurchasePriceMinor`, `defaultSalePriceMinor`, `supplierProducts.purchasePriceMinor`, and purchase line `unitPriceMinor`) remain **per piece**, matching the Bill of Supply format (`No of Pkgs × Pcs per Pkgs = Quantity`, `Quantity × Rate/Unit = Gross Amount`).
+- In purchases, crate products accept whole `crateCount` (>= 0) plus optional whole `loosePieces` (>= 0), requiring at least 1 total piece.
+- `damagedQuantity` is always entered and validated in **pieces** (`damagedQuantity <= totalPieces`).
+- The backend reads `product.piecesPerCrate` authoritatively inside the purchase transaction, computes `quantity = crateCount × piecesPerCrate + loosePieces` with `BigInt`, rejects mismatched client-supplied `quantity`, calculates line amounts using total pieces, and snapshots `piecesPerCrate`, `crateCount`, and `loosePieces` onto `purchases.items`. Subsequent edits to `product.piecesPerCrate` do not alter saved invoices.
+- Non-crate products and existing idempotency fingerprints remain unchanged.
+- `initializeDatabaseSchema()` supports upgrading existing `products` and `purchases` JSON Schema validators via `collMod`. Run `cd backend && npm run db:init` before deploying against an existing live database.
+
+### Scope & known limitations
+
+- Crate entry applies to **purchases only** in this step; driver dispatches and sales remain unchanged until requested.
+- A4 printed sheets display `Pkgs`, `Pcs/Pkg`, `Qty (Pcs)`, and `Rate/Unit` columns when any line in a supplier block uses crates. A5 sheets and thermal slips display the inline breakdown (for example, `28 pcs (2 crates × 12 + 4 pcs)`) and `dmg` in `pcs`.
+- Live Atlas schema migration (`npm run db:init`) and backend redeployment must be run explicitly before saving crate fields in production.
+
+## UI design refinement (`src/app/SKILL.md`)
+
+Applied the five coordinated refinement principles across shared tokens, UI primitives, Home, list screens, document details, forms, and print settings:
+
+- **Visual hierarchy**: Simplified the Home hub to a single dominant emerald hero card, removed competing violet/magenta and sky gradient slabs, removed redundant decorative badges (`Invoices`, `Receipts`), dropped the miniature fake bar-chart graphic, grouped core modules and directories inside hairline-divided panels, and removed double-nested search field wrappers on list/picker screens.
+- **8-point spacing grid**: Updated `spacing` in `src/theme/tokens.ts` to `{ xs: 4, sm: 8, md: 16, lg: 24, xl: 32, 2xl: 40, 3xl: 48, 4xl: 64, 5xl: 80 }` and snapped off-grid gaps/padding (`gap-0.5`, `gap-1.5`, `gap-3`, `gap-5`, `p-5`, `px-5`, `px-3.5`, `py-2.5`) across app screens and shared components to the 8pt rhythm (4pt for compact optical adjustments). Added `sm:px-6` horizontal breathing room on wider viewports.
+- **Compact 4-role type scale**: Added `src/theme/type-scale.json` shared between `tailwind.config.js` (`text-meta`, `text-body`, `text-heading`, `text-metric`) and `src/theme/tokens.ts` (`13/18`, `16/24`, `20/26`, `40/46`), replacing ad-hoc `text-[10px]`, `text-xs`, `text-sm`, `text-base`, `text-lg`, `text-xl`, `text-2xl`, and `text-[32px]` across screen UI (paper invoice HTML/previews remain unchanged so printed documents keep true print typography).
+- **Layered glass**: Added `src/components/ui/glass-surface.tsx` (native `GlassView` from `expo-glass-effect` on iOS 26+ when `isLiquidGlassAvailable()` and `isGlassEffectAPIAvailable()` are true and Reduce Transparency is off; CSS `backdrop-filter` `.glass-surface`/`.glass-bar` with opaque fallbacks and `prefers-reduced-transparency` handling in `src/global.css` on web; nearly opaque fallback with subtle border/shadow on Android/older iOS) and applied it to `BottomActionBar` and the Home quick-action Bento cards while keeping dense lists and forms opaque for legibility.
+- **Ambient light**: Added `src/components/ui/ambient-backdrop.tsx` using restrained top-edge radial gradients (`colors.ambient`) derived from the emerald and slate-blue palette on Home and hero-led detail screens, softened gradient card shadows, and replaced hard white circles in hero cards with diffused radial specular washes.
+
+Note: `src/app/SKILL.md`, `src/app/design.md`, and `src/app/agent.md` currently sit inside `src/app/`, which Expo Router reserves for route files; they were left untouched so no existing user file was moved.

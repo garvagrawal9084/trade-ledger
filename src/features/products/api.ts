@@ -8,6 +8,7 @@ export type Discount =
 
 export type Product = MasterRecord & {
   unit: string | null;
+  piecesPerCrate: number | null;
   currency: string;
   defaultPurchasePriceMinor: number;
   defaultSalePriceMinor: number;
@@ -15,8 +16,14 @@ export type Product = MasterRecord & {
 };
 
 export type ProductInput = Pick<Product,
-  "name" | "unit" | "defaultPurchasePriceMinor" | "defaultSalePriceMinor" | "defaultLess" | "active"
+  "name" | "unit" | "piecesPerCrate" | "defaultPurchasePriceMinor" | "defaultSalePriceMinor" | "defaultLess" | "active"
 >;
+
+function readPiecesPerCrate(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value;
+  throw new ApiError("The backend returned an invalid pieces-per-crate value.", "INVALID_RESPONSE");
+}
 
 function readDiscount(value: unknown): Discount | null {
   if (value === null) return null;
@@ -43,6 +50,7 @@ function readProduct(value: unknown): Product {
   return {
     ...readMasterRecord(row),
     unit,
+    piecesPerCrate: readPiecesPerCrate(row.piecesPerCrate),
     currency,
     defaultPurchasePriceMinor,
     defaultSalePriceMinor,

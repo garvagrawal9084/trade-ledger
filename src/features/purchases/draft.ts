@@ -3,7 +3,12 @@ import type { Discount } from "@/features/products/api";
 import type { DiscountMode } from "@/features/products/form";
 import type { SupplierPrice } from "./supplier-pricing-api";
 import { moneyInput, parseMoneyMinor, parsePercentage } from "@/utils/money";
-import { parseQuantity, quantityAtMost } from "@/utils/quantity";
+import {
+  computeCrateTotalPieces,
+  parseNonnegativeInteger,
+  parseQuantity,
+  quantityAtMost,
+} from "@/utils/quantity";
 import { isBusinessDate } from "./business-date";
 import { calculatePurchaseLine, sumMinorAmounts } from "../../../backend/src/utils/purchase-calculation";
 
@@ -12,6 +17,9 @@ export type PurchaseLineDraft = {
   productId: string;
   productName: string;
   unit: string | null;
+  piecesPerCrate: number | null;
+  crateCount: string;
+  loosePieces: string;
   unitPrice: string;
   quantity: string;
   damagedQuantity: string;
@@ -32,7 +40,7 @@ export type PurchaseDraft = {
   suppliers: SupplierPurchaseDraft[];
 };
 
-export type PurchaseLineErrors = Partial<Record<"quantity" | "damagedQuantity" | "unitPrice" | "discountValue" | "discountMode" | "damageCredit", string>>;
+export type PurchaseLineErrors = Partial<Record<"quantity" | "crateCount" | "loosePieces" | "damagedQuantity" | "unitPrice" | "discountValue" | "discountMode" | "damageCredit", string>>;
 
 export function emptyPurchaseDraft(businessDate: string): PurchaseDraft {
   return { businessDate, invoiceNumber: "", suppliers: [] };
@@ -49,6 +57,9 @@ export function createPurchaseLine(product: SupplierPrice): PurchaseLineDraft {
     productId: product.productId,
     productName: product.productName,
     unit: product.unit,
+    piecesPerCrate: product.piecesPerCrate,
+    crateCount: "",
+    loosePieces: "0",
     unitPrice: moneyInput(product.purchasePriceMinor),
     quantity: "",
     damagedQuantity: "0",
@@ -57,6 +68,60 @@ export function createPurchaseLine(product: SupplierPrice): PurchaseLineDraft {
       : discount?.type === "perUnit" || discount?.type === "fixedLine" ? moneyInput(discount.amountMinor) : "",
     damageCredit: "0",
   };
+}
+
+export function resolvePurchaseLineQuantity(line: Pick<PurchaseLineDraft, "piecesPerCrate" | "crateCount" | "loosePieces" | "quantity">): {
+  quantity: string | null;
+  crateCount: number | null;
+  loosePieces: number | null;
+  crateError?: string;
+  looseError?: string;
+  quantityError?: string;
+} {
+  if (line.piecesPerCrate === null) {
+    const quantity = parseQuantity(line.quantity);
+    return {
+      quantity: quantity === null || quantity === "0" ? null : quantity,
+      crateCount: null,
+      loosePieces: null,
+      ...(quantity === null || quantity === "0" ? { quantityError: "Enter a quantity greater than zero." } : {}),
+    };
+  }
+
+  const rawCrates = line.crateCount.trim();
+  const rawLoose = line.loosePieces.trim();
+  const crateCount = rawCrates === "" ? 0 : parseNonnegativeInteger(rawCrates);
+  const loosePieces = rawLoose === "" ? 0 : parseNonnegativeInteger(rawLoose);
+  let crateError: string | undefined;
+  let looseError: string | undefined;
+
+  if (crateCount === null) crateError = "Enter whole crates (0 or more).";
+  if (loosePieces === null) looseError = "Enter whole loose pieces (0 or more).";
+  if (crateCount === null || loosePieces === null) {
+    return { quantity: null, crateCount, loosePieces, crateError, looseError };
+  }
+  if (crateCount === 0 && loosePieces === 0) {
+    return {
+      quantity: null,
+      crateCount,
+      loosePieces,
+      crateError: "Enter at least 1 crate or loose piece.",
+    };
+  }
+  try {
+    return {
+      quantity: computeCrateTotalPieces(crateCount, line.piecesPerCrate, loosePieces),
+      crateCount,
+      loosePieces,
+    };
+  } catch (error) {
+    return {
+      quantity: null,
+      crateCount,
+      loosePieces,
+      crateError: error instanceof Error ? error.message : "Invalid crate quantity.",
+    };
+  }
 }
 
 export function parsePurchaseDiscount(line: Pick<PurchaseLineDraft, "discountMode" | "discountValue">): Discount | null {
@@ -74,12 +139,19 @@ export function parsePurchaseDiscount(line: Pick<PurchaseLineDraft, "discountMod
 
 export function validatePurchaseLine(line: PurchaseLineDraft): PurchaseLineErrors {
   const errors: PurchaseLineErrors = {};
-  const quantity = parseQuantity(line.quantity);
+  const resolved = resolvePurchaseLineQuantity(line);
+  const quantity = resolved.quantity;
   const damage = parseQuantity(line.damagedQuantity);
 
-  if (quantity === null || quantity === "0") errors.quantity = "Enter a quantity greater than zero.";
+  if (resolved.crateError) errors.crateCount = resolved.crateError;
+  if (resolved.looseError) errors.loosePieces = resolved.looseError;
+  if (resolved.quantityError) errors.quantity = resolved.quantityError;
   if (damage === null) errors.damagedQuantity = "Enter a nonnegative damaged quantity.";
-  else if (quantity !== null && !quantityAtMost(damage, quantity)) errors.damagedQuantity = "Damage cannot exceed the purchase quantity.";
+  else if (quantity !== null && !quantityAtMost(damage, quantity)) {
+    errors.damagedQuantity = line.piecesPerCrate !== null
+      ? `Damaged pieces cannot exceed total quantity (${quantity} pcs).`
+      : "Damage cannot exceed the purchase quantity.";
+  }
   if (parseMoneyMinor(line.unitPrice) === null) errors.unitPrice = "Enter an amount with up to two decimal places.";
   const credit = parseMoneyMinor(line.damageCredit);
   if (credit === null) errors.damageCredit = "Enter a valid credit amount.";
@@ -104,14 +176,19 @@ export function validatePurchaseDraft(draft: PurchaseDraft) {
 }
 
 export function previewPurchaseLine(line: PurchaseLineDraft) {
-  const quantity = parseQuantity(line.quantity);
+  const resolved = resolvePurchaseLineQuantity(line);
   const unitPriceMinor = parseMoneyMinor(line.unitPrice);
   const less = parsePurchaseDiscount(line);
-  if (quantity === null || quantity === "0" || unitPriceMinor === null || !less) return null;
+  if (resolved.quantity === null || unitPriceMinor === null || !less) return null;
   const errors = validatePurchaseLine(line);
-  if (errors.quantity || errors.unitPrice || errors.discountMode || errors.discountValue) return null;
+  if (errors.quantity || errors.crateCount || errors.loosePieces || errors.unitPrice || errors.discountMode || errors.discountValue) return null;
   try {
-    return calculatePurchaseLine(quantity, unitPriceMinor, less);
+    return {
+      ...calculatePurchaseLine(resolved.quantity, unitPriceMinor, less),
+      quantity: resolved.quantity,
+      crateCount: resolved.crateCount,
+      loosePieces: resolved.loosePieces,
+    };
   } catch {
     return null;
   }
@@ -119,13 +196,23 @@ export function previewPurchaseLine(line: PurchaseLineDraft) {
 
 export function supplierPurchaseTotals(draft: SupplierPurchaseDraft, availableCredit: number) {
   const items = draft.lines.map(line => {
-    const quantity = parseQuantity(line.quantity);
+    const resolved = resolvePurchaseLineQuantity(line);
     const damagedQuantity = parseQuantity(line.damagedQuantity);
     const unitPriceMinor = parseMoneyMinor(line.unitPrice);
     const damageCreditMinor = parseMoneyMinor(line.damageCredit);
     const less = parsePurchaseDiscount(line);
-    if (quantity === null || damagedQuantity === null || unitPriceMinor === null || damageCreditMinor === null || !less || Object.keys(validatePurchaseLine(line)).length) throw new Error("Complete all purchase line fields.");
-    return { productId: line.productId, quantity, damagedQuantity, unitPriceMinor, damageCreditMinor, less, ...calculatePurchaseLine(quantity, unitPriceMinor, less) };
+    if (resolved.quantity === null || damagedQuantity === null || unitPriceMinor === null || damageCreditMinor === null || !less || Object.keys(validatePurchaseLine(line)).length) throw new Error("Complete all purchase line fields.");
+    return {
+      productId: line.productId,
+      quantity: resolved.quantity,
+      crateCount: resolved.crateCount,
+      loosePieces: resolved.loosePieces,
+      damagedQuantity,
+      unitPriceMinor,
+      damageCreditMinor,
+      less,
+      ...calculatePurchaseLine(resolved.quantity, unitPriceMinor, less),
+    };
   });
   const gross = sumMinorAmounts(items.map(item => item.grossAmountMinor));
   const discount = sumMinorAmounts(items.map(item => item.discountAmountMinor));

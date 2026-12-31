@@ -31,7 +31,7 @@ export function FormFrame({ children, label, saving, disabled, error, onSave, on
     <View className="flex-1 bg-canvas dark:bg-canvas-dark">
       <ScrollView
         className="flex-1"
-        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -42,7 +42,7 @@ export function FormFrame({ children, label, saving, disabled, error, onSave, on
             className="rounded-2xl border border-danger bg-dangersoft p-4 dark:border-danger-dark dark:bg-dangersoft-dark"
             style={{ borderCurve: "continuous" }}
           >
-            <Text accessibilityRole="alert" className="text-sm leading-5 text-danger dark:text-danger-dark">
+            <Text accessibilityRole="alert" className="text-body text-danger dark:text-danger-dark">
               {error}
             </Text>
           </View>

@@ -103,7 +103,7 @@ export function ActionButton({
     >
       <Animated.View
         className={`flex-row items-center justify-center gap-2 rounded-2xl px-4 ${
-          compact ? "min-h-12 py-2.5" : "min-h-14 py-3"
+          compact ? "min-h-12 py-2" : "min-h-14 py-2"
         } ${surfaceClass}`}
         style={[
           {
@@ -122,10 +122,10 @@ export function ActionButton({
         {busy ? (
           <ActivityIndicator color={foreground} size="small" />
         ) : icon ? (
-          <SymbolView name={icon} size={compact ? 17 : 19} tintColor={foreground} />
+          <SymbolView name={icon} size={compact ? 16 : 18} tintColor={foreground} />
         ) : null}
         <Text
-          className={`flex-shrink text-center font-bold ${compact ? "text-sm" : "text-base"}`}
+          className={`flex-shrink text-center font-bold ${compact ? "text-meta" : "text-body"}`}
           style={{ color: foreground }}
         >
           {label}

@@ -1,11 +1,15 @@
 import type { Discount, Product, ProductInput } from "./api";
 import { moneyInput, parseMoneyMinor, parsePercentage } from "@/utils/money";
+import { isCrateUnit, parsePositiveInteger } from "@/utils/quantity";
 
 export type DiscountMode = "unset" | Discount["type"];
+export type UnitMode = "piece" | "crate" | "custom";
 
 export type ProductDraft = {
   name: string;
+  unitMode: UnitMode;
   unit: string;
+  piecesPerCrate: string;
   purchasePrice: string;
   salePrice: string;
   discountMode: DiscountMode;
@@ -14,14 +18,38 @@ export type ProductDraft = {
 };
 
 export const initialProductDraft: ProductDraft = {
-  name: "", unit: "", purchasePrice: "", salePrice: "", discountMode: "unset", discountValue: "", active: true,
+  name: "",
+  unitMode: "piece",
+  unit: "piece",
+  piecesPerCrate: "",
+  purchasePrice: "",
+  salePrice: "",
+  discountMode: "unset",
+  discountValue: "",
+  active: true,
 };
 
 export function toProductDraft(product: Product): ProductDraft {
   const discount = product.defaultLess;
+  const trimmedUnit = product.unit?.trim() ?? "";
+  let unitMode: UnitMode = "custom";
+  let unit = trimmedUnit;
+  let piecesPerCrate = "";
+
+  if (isCrateUnit(trimmedUnit) && product.piecesPerCrate != null) {
+    unitMode = "crate";
+    unit = "crate";
+    piecesPerCrate = String(product.piecesPerCrate);
+  } else if (trimmedUnit.toLowerCase() === "piece") {
+    unitMode = "piece";
+    unit = "piece";
+  }
+
   return {
     name: product.name,
-    unit: product.unit ?? "",
+    unitMode,
+    unit,
+    piecesPerCrate,
     purchasePrice: moneyInput(product.defaultPurchasePriceMinor),
     salePrice: moneyInput(product.defaultSalePriceMinor),
     discountMode: discount?.type ?? "unset",
@@ -42,6 +70,27 @@ export function validateProductDraft(draft: ProductDraft): { errors: Errors; inp
   if (defaultPurchasePriceMinor === null) errors.purchasePrice = "Enter a valid amount with up to two decimal places.";
   if (defaultSalePriceMinor === null) errors.salePrice = "Enter a valid amount with up to two decimal places.";
 
+  let unit: string | null = null;
+  let piecesPerCrate: number | null = null;
+  if (draft.unitMode === "piece") {
+    unit = "piece";
+    piecesPerCrate = null;
+  } else if (draft.unitMode === "crate") {
+    unit = "crate";
+    piecesPerCrate = parsePositiveInteger(draft.piecesPerCrate);
+    if (piecesPerCrate === null) {
+      errors.piecesPerCrate = "Enter a whole number of pieces per crate (1 or more).";
+    }
+  } else {
+    const customUnit = draft.unit.trim();
+    if (isCrateUnit(customUnit)) {
+      errors.unit = "Select the Crate option above to configure pieces per crate.";
+    } else {
+      unit = customUnit || null;
+      piecesPerCrate = null;
+    }
+  }
+
   let defaultLess: Discount | null = null;
   if (draft.discountMode === "none") defaultLess = { type: "none", percentage: null, amountMinor: null };
   else if (draft.discountMode === "percentage") {
@@ -59,7 +108,8 @@ export function validateProductDraft(draft: ProductDraft): { errors: Errors; inp
     errors,
     input: {
       name,
-      unit: draft.unit.trim() || null,
+      unit,
+      piecesPerCrate,
       defaultPurchasePriceMinor,
       defaultSalePriceMinor,
       defaultLess,

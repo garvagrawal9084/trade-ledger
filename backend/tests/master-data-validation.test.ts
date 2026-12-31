@@ -30,17 +30,31 @@ test("product creation validates exact price and explicit discount types", () =>
     { ...product, defaultLess: { type: "percentage", percentage: "100.01" } },
     { ...product, defaultLess: { type: "fixedLine", percentage: "10" } },
     { ...product, currency: "USD" },
+    { ...product, unit: "crate" },
+    { ...product, unit: "piece", piecesPerCrate: 12 },
+    { ...product, unit: "crate", piecesPerCrate: 0 },
+    { ...product, unit: "crate", piecesPerCrate: 12.5 },
   ]) {
     assert.throws(() => parseProductInput(invalid, "create"), { name: "ApiError" });
   }
+
+  assert.deepEqual(parseProductInput({ ...product, unit: "Crate", piecesPerCrate: 12 }, "create"), {
+    name: "Example product",
+    unit: "crate",
+    piecesPerCrate: 12,
+    defaultPurchasePriceMinor: 5000,
+    defaultSalePriceMinor: 6000,
+  });
 });
 
 test("partial edits distinguish omitted and cleared optional values", () => {
   assert.deepEqual(parseProductInput({ active: false }, "update"), { active: false });
-  assert.deepEqual(parseProductInput({ unit: null, defaultLess: null }, "update"), {
+  assert.deepEqual(parseProductInput({ unit: null, piecesPerCrate: null, defaultLess: null }, "update"), {
     unit: null,
+    piecesPerCrate: null,
     defaultLess: null,
   });
+  assert.deepEqual(parseProductInput({ piecesPerCrate: 10 }, "update"), { piecesPerCrate: 10 });
   assert.deepEqual(parseDirectoryInput({ name: " Example " }, "create"), { name: "Example" });
   assert.throws(() => parseDirectoryInput({}, "update"), { name: "ApiError" });
   assert.throws(() => parseDirectoryInput({ active: "false" }, "update"), { name: "ApiError" });

@@ -13,17 +13,17 @@ export function FormSection({ title, description, right, children }: Props) {
   const colors = usePalette();
 
   return (
-    <View className="gap-3">
-      <View className="flex-row items-end justify-between gap-3 px-1">
-        <View className="min-w-0 flex-1 gap-0.5">
+    <View className="gap-2">
+      <View className="flex-row items-end justify-between gap-4 px-1">
+        <View className="min-w-0 flex-1 gap-1">
           <Text
             accessibilityRole="header"
-            className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+            className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
           >
             {title}
           </Text>
           {description ? (
-            <Text className="text-xs leading-4 text-muted dark:text-muted-dark">{description}</Text>
+            <Text className="text-meta text-muted dark:text-muted-dark">{description}</Text>
           ) : null}
         </View>
         {right}

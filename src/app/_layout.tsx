@@ -44,6 +44,10 @@ export default function RootLayout() {
         <Stack.Screen name="sales/drivers/index" options={{ title: "Delivery drivers" }} />
         <Stack.Screen name="sales/drivers/new" options={{ title: "Add driver" }} />
         <Stack.Screen name="sales/drivers/[id]" options={{ title: "Edit driver" }} />
+        <Stack.Screen name="sales/areas/index" options={{ title: "Selling areas" }} />
+        <Stack.Screen name="sales/areas/new" options={{ title: "Add area" }} />
+        <Stack.Screen name="sales/areas/[id]" options={{ title: "Edit area" }} />
+        <Stack.Screen name="sales/area-pricing/[id]" options={{ title: "Area selling prices" }} />
         <Stack.Screen name="sales/dispatches/index" options={{ title: "Driver dispatches" }} />
         <Stack.Screen name="sales/dispatches/new" options={{ title: "New driver dispatch" }} />
         <Stack.Screen name="sales/dispatches/[id]" options={{ title: "Dispatch invoice" }} />

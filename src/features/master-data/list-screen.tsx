@@ -43,7 +43,7 @@ export function MasterListScreen<T extends MasterRecord, Input>({
   return (
     <FlatList
       className="flex-1 bg-canvas dark:bg-canvas-dark"
-      contentContainerClassName="w-full max-w-3xl self-center px-4 pt-4"
+      contentContainerClassName="w-full max-w-3xl self-center px-4 pt-4 sm:px-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 16 }}
       contentInsetAdjustmentBehavior="automatic"
       keyboardShouldPersistTaps="handled"
@@ -53,23 +53,18 @@ export function MasterListScreen<T extends MasterRecord, Input>({
       onRefresh={list.refresh}
       ListHeaderComponent={(
         <View className="gap-4 pb-4">
-          <View
-            className="rounded-2xl bg-panel p-1 dark:bg-panel-dark"
-            style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
-          >
-            <FormField
-              accessibilityLabel={`Search ${plural}`}
-              placeholder={`Search ${plural}…`}
-              autoCorrect={false}
-              returnKeyType="search"
-              value={list.search}
-              onChangeText={list.setSearch}
-              leadingIcon={{ ios: "magnifyingglass", android: "search", web: "search" }}
-              clearable
-              onClear={() => list.setSearch("")}
-              testID="search-records"
-            />
-          </View>
+          <FormField
+            accessibilityLabel={`Search ${plural}`}
+            placeholder={`Search ${plural}…`}
+            autoCorrect={false}
+            returnKeyType="search"
+            value={list.search}
+            onChangeText={list.setSearch}
+            leadingIcon={{ ios: "magnifyingglass", android: "search", web: "search" }}
+            clearable
+            onClear={() => list.setSearch("")}
+            testID="search-records"
+          />
 
           <View
             className="flex-row gap-1 rounded-2xl bg-surface p-1 dark:bg-surface-dark"
@@ -90,7 +85,7 @@ export function MasterListScreen<T extends MasterRecord, Input>({
                   style={selected ? { borderCurve: "continuous", boxShadow: colors.shadows.pill } : { borderCurve: "continuous" }}
                 >
                   <Text
-                    className={`text-sm font-semibold ${
+                    className={`text-meta font-semibold ${
                       selected ? "text-ink dark:text-ink-dark" : "text-muted dark:text-muted-dark"
                     }`}
                   >
@@ -101,10 +96,10 @@ export function MasterListScreen<T extends MasterRecord, Input>({
             })}
           </View>
 
-          <View className="flex-row flex-wrap items-center justify-between gap-3 px-1 pt-1">
+          <View className="flex-row flex-wrap items-center justify-between gap-4 px-1 pt-1">
             {results ? (
               <Text
-                className="flex-shrink text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+                className="flex-shrink text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
                 accessibilityLiveRegion="polite"
                 style={tabularNums}
               >
@@ -124,10 +119,10 @@ export function MasterListScreen<T extends MasterRecord, Input>({
 
           {list.refreshError ? (
             <View
-              className="gap-3 rounded-2xl border border-danger bg-dangersoft p-4 dark:border-danger-dark dark:bg-dangersoft-dark"
+              className="gap-4 rounded-2xl border border-danger bg-dangersoft p-4 dark:border-danger-dark dark:bg-dangersoft-dark"
               style={{ borderCurve: "continuous" }}
             >
-              <Text accessibilityRole="alert" className="text-xs leading-4 text-danger dark:text-danger-dark">
+              <Text accessibilityRole="alert" className="text-meta text-danger dark:text-danger-dark">
                 Showing last loaded results. {list.refreshError}
               </Text>
               <ActionButton label="Try again" secondary compact onPress={list.refresh} />
@@ -143,7 +138,7 @@ export function MasterListScreen<T extends MasterRecord, Input>({
             accessibilityRole="button"
             accessibilityLabel={`Edit ${item.name}, ${item.active ? "active" : "inactive"}`}
             onPress={() => router.push(editHref(item.id))}
-            className={`min-h-20 flex-row items-center gap-3 border-x border-line bg-panel p-4 active:bg-surface dark:border-line-dark dark:bg-panel-dark dark:active:bg-surface-dark ${
+            className={`min-h-20 flex-row items-center gap-4 border-x border-line bg-panel p-4 active:bg-surface dark:border-line-dark dark:bg-panel-dark dark:active:bg-surface-dark ${
               isFirst ? "rounded-t-2xl border-t" : ""
             } ${isLast ? "rounded-b-2xl border-b" : "border-b"}`}
             style={{ borderCurve: "continuous", boxShadow: isLast ? colors.shadows.card : undefined }}
@@ -165,7 +160,7 @@ export function MasterListScreen<T extends MasterRecord, Input>({
                 }}
               >
                 <Text
-                  className="text-base font-bold text-heroink"
+                  className="text-body font-bold text-heroink"
                   numberOfLines={1}
                   maxFontSizeMultiplier={1.3}
                 >
@@ -173,9 +168,9 @@ export function MasterListScreen<T extends MasterRecord, Input>({
                 </Text>
               </View>
             )}
-            <View className="min-w-0 flex-1 gap-1.5">
+            <View className="min-w-0 flex-1 gap-1">
               <View className="flex-row flex-wrap items-center gap-2">
-                <Text className="flex-shrink text-base font-semibold text-ink dark:text-ink-dark">
+                <Text className="flex-shrink text-body font-semibold text-ink dark:text-ink-dark">
                   {item.name}
                 </Text>
                 <StatusBadge
@@ -218,7 +213,7 @@ export function MasterListScreen<T extends MasterRecord, Input>({
       }
       ListFooterComponent={
         results && results.pagination.totalPages > 1 ? (
-          <View className="mt-4 flex-row items-center justify-between gap-3">
+          <View className="mt-4 flex-row items-center justify-between gap-4">
             <ActionButton
               label="Previous"
               secondary
@@ -226,7 +221,7 @@ export function MasterListScreen<T extends MasterRecord, Input>({
               disabled={list.page === 1 || list.refreshing}
               onPress={() => list.setPage(page => Math.max(1, page - 1))}
             />
-            <Text className="flex-shrink text-center text-xs font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
+            <Text className="flex-shrink text-center text-meta font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
               Page {list.page} of {results.pagination.totalPages}
             </Text>
             <ActionButton

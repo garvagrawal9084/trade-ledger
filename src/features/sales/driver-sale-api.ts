@@ -15,6 +15,8 @@ export type DriverSaleSummary = {
   businessDate: string;
   driverId: string;
   driverName: string;
+  areaId: string | null;
+  areaName: string | null;
   currency: string;
   status: DriverSaleStatus;
   itemCount: number;
@@ -89,12 +91,22 @@ function readSummary(value: unknown): DriverSaleSummary {
   ) {
     throw new ApiError("Invalid dispatch record returned.", "INVALID_RESPONSE");
   }
+  const areaId = row.areaId === null || row.areaId === undefined ? null : row.areaId;
+  const areaName = row.areaName === null || row.areaName === undefined ? null : row.areaName;
+  if (
+    (areaId !== null && typeof areaId !== "string") ||
+    (areaName !== null && typeof areaName !== "string")
+  ) {
+    throw new ApiError("Invalid dispatch area returned.", "INVALID_RESPONSE");
+  }
   return {
     id,
     dispatchNumber,
     businessDate,
     driverId,
     driverName,
+    areaId,
+    areaName,
     currency,
     status: readStatus(row.status),
     itemCount,
@@ -165,6 +177,7 @@ export function createEditDraftFromDetail(detail: DriverSaleDetail): DriverDispa
   return {
     businessDate: detail.businessDate,
     driver: { id: detail.driverId, name: detail.driverName },
+    area: detail.areaId && detail.areaName ? { id: detail.areaId, name: detail.areaName } : null,
     reason: "",
     lines: detail.items.map(item => ({
       productId: item.productId,
@@ -173,6 +186,7 @@ export function createEditDraftFromDetail(detail: DriverSaleDetail): DriverDispa
       dispatchedQuantity: item.dispatchedQuantity,
       returnedQuantity: item.returnedQuantity ?? "",
       saleUnitPrice: moneyInput(item.saleUnitPriceMinor),
+      priceSource: "saved",
       existing: true,
     })),
   };
@@ -180,12 +194,13 @@ export function createEditDraftFromDetail(detail: DriverSaleDetail): DriverDispa
 
 export function listDriverSales(
   page: number,
-  options: { status?: "all" | DriverSaleStatus; driverId?: string; businessDate?: string } = {},
+  options: { status?: "all" | DriverSaleStatus; driverId?: string; areaId?: string; businessDate?: string } = {},
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ page: String(page), limit: "20" });
   if (options.status && options.status !== "all") params.set("status", options.status);
   if (options.driverId) params.set("driverId", options.driverId);
+  if (options.areaId) params.set("areaId", options.areaId);
   if (options.businessDate) params.set("businessDate", options.businessDate);
 
   return apiRequest(`/driver-sales?${params.toString()}`, payload => {
@@ -217,6 +232,7 @@ export function createDriverSale(
     body: {
       businessDate: draft.businessDate,
       driverId: draft.driver!.id,
+      areaId: draft.area!.id,
       idempotencyKey,
       items: totals.items.map(({ productId, dispatchedQuantity, saleUnitPriceMinor }) => ({
         productId,
@@ -249,6 +265,7 @@ export function editDriverSale(
     version,
     businessDate: draft.businessDate,
     ...(draft.driver ? { driverId: draft.driver.id } : {}),
+    ...(draft.area ? { areaId: draft.area.id } : {}),
     ...(draft.reason.trim() ? { reason: draft.reason.trim() } : {}),
     items:
       status === "finalized"

@@ -243,4 +243,51 @@ test("database schemas and unique transaction indexes are defined", () => {
   assert.equal(fields?.unitPriceMinor?.minimum, 0);
   assert.equal(fields?.quantity?.bsonType, "decimal");
   assert.equal(fields?.quantity?.minimum, 0);
+  assert.equal(fields?.piecesPerCrate?.minimum, 1);
+  assert.equal(fields?.piecesPerCrate?.multipleOf, 1);
+  assert.equal(fields?.crateCount?.minimum, 0);
+  assert.equal(fields?.crateCount?.multipleOf, 1);
+  assert.equal(fields?.loosePieces?.minimum, 0);
+  assert.equal(fields?.loosePieces?.multipleOf, 1);
+});
+
+test("crate products and crate purchase lines enforce consistent piece totals", async () => {
+  await new Product({ ...productDefaults, unit: "crate", piecesPerCrate: 12 }).validate();
+  for (const invalid of [
+    { ...productDefaults, unit: "crate" },
+    { ...productDefaults, unit: "piece", piecesPerCrate: 12 },
+    { ...productDefaults, unit: "crate", piecesPerCrate: 0 },
+    { ...productDefaults, unit: "crate", piecesPerCrate: -1 },
+    { ...productDefaults, unit: "crate", piecesPerCrate: 1.5 },
+  ]) {
+    await assert.rejects(new Product(invalid).validate(), { name: "ValidationError" });
+  }
+
+  const productValidator = createCollectionValidator(Product.schema).$jsonSchema;
+  assert.equal(productValidator.properties?.piecesPerCrate?.minimum, 1);
+  assert.equal(productValidator.properties?.piecesPerCrate?.multipleOf, 1);
+
+  const crateLine = {
+    productId,
+    productName: "Perfect Atta Bread 450g",
+    unit: "crate",
+    piecesPerCrate: 12,
+    crateCount: 2,
+    loosePieces: 4,
+    unitPriceMinor: 2000,
+    quantity: "28",
+    damagedQuantity: "3",
+  };
+  await new Purchase({ ...purchaseDefaults, items: [crateLine] }).validate();
+
+  for (const badLine of [
+    { ...crateLine, quantity: "27" },
+    { ...crateLine, damagedQuantity: "29" },
+    { ...crateLine, loosePieces: null },
+    { ...crateLine, crateCount: -1 },
+  ]) {
+    await assert.rejects(new Purchase({ ...purchaseDefaults, items: [badLine] }).validate(), {
+      name: "ValidationError",
+    });
+  }
 });

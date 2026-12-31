@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
+import { AmbientBackdrop } from "@/components/ui/ambient-backdrop";
 import { DocumentHero } from "@/components/ui/document-hero";
 import { FormField } from "@/components/ui/form-field";
 import { FormSection } from "@/components/ui/form-section";
@@ -101,13 +102,14 @@ export default function PaymentReceiptDetailScreen() {
   const cancelled = receipt.status === "cancelled";
 
   return (
-    <>
+    <View className="flex-1 bg-canvas dark:bg-canvas-dark">
+      <AmbientBackdrop />
       <Stack.Screen options={{ title: receipt.receiptNumber }} />
       <ScrollView
-        className="flex-1 bg-canvas dark:bg-canvas-dark"
+        className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4 sm:px-6"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 16 }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />
@@ -115,10 +117,10 @@ export default function PaymentReceiptDetailScreen() {
       >
         {error ? (
           <View
-            className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+            className="rounded-2xl border border-danger bg-dangersoft px-4 py-4 dark:border-danger-dark dark:bg-dangersoft-dark"
             style={{ borderCurve: "continuous" }}
           >
-            <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
+            <Text accessibilityRole="alert" className="text-body text-danger dark:text-danger-dark">
               {error}
             </Text>
           </View>
@@ -145,13 +147,13 @@ export default function PaymentReceiptDetailScreen() {
             className="gap-2 rounded-2xl border border-danger bg-dangersoft p-4 dark:border-danger-dark dark:bg-dangersoft-dark"
             style={{ borderCurve: "continuous" }}
           >
-            <Text className="text-xs font-semibold uppercase tracking-widest text-danger dark:text-danger-dark">
+            <Text className="text-meta font-semibold uppercase tracking-widest text-danger dark:text-danger-dark">
               Receipt cancelled
             </Text>
-            <Text className="text-sm font-semibold text-danger dark:text-danger-dark">
+            <Text className="text-body font-semibold text-danger dark:text-danger-dark">
               {receipt.cancellation.reason}
             </Text>
-            <Text className="text-xs text-danger dark:text-danger-dark" style={tabularNums}>
+            <Text className="text-meta text-danger dark:text-danger-dark" style={tabularNums}>
               {formatTimestamp(receipt.cancellation.cancelledAt)} · Excluded from paid totals
             </Text>
           </View>
@@ -168,22 +170,22 @@ export default function PaymentReceiptDetailScreen() {
               >
                 <Pressable
                   accessibilityRole="link"
-                  className={`flex-row items-center justify-between gap-3 active:opacity-75 ${
-                    index < receipt.allocations.length - 1 ? "border-b border-line pb-3 dark:border-line-dark" : ""
+                  className={`flex-row items-center justify-between gap-4 active:opacity-75 ${
+                    index < receipt.allocations.length - 1 ? "border-b border-line pb-4 dark:border-line-dark" : ""
                   }`}
                 >
                   <View className="min-w-0 flex-1 gap-1">
-                    <Text className="text-base font-semibold text-ink dark:text-ink-dark" numberOfLines={1}>
+                    <Text className="text-body font-semibold text-ink dark:text-ink-dark" numberOfLines={1}>
                       {displayNumber}
                     </Text>
-                    <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                    <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                       {allocation.businessDate ? formatBusinessDate(allocation.businessDate) : "Date unavailable"}
                       {allocation.supplierInvoiceNumber && allocation.invoiceNumber ? ` · ${allocation.invoiceNumber}` : ""}
                       {allocation.payableMinor !== null ? ` · Payable ${formatMoney(allocation.payableMinor)}` : ""}
                     </Text>
                   </View>
                   <View className="flex-row items-center gap-2">
-                    <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                    <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                       {formatMoney(allocation.amountMinor)}
                     </Text>
                     <SymbolView
@@ -200,18 +202,18 @@ export default function PaymentReceiptDetailScreen() {
 
         {receipt.notes ? (
           <FormSection title="Notes">
-            <Text className="text-sm leading-5 text-ink dark:text-ink-dark">{receipt.notes}</Text>
+            <Text className="text-body text-ink dark:text-ink-dark">{receipt.notes}</Text>
           </FormSection>
         ) : null}
 
-        <Text className="text-center text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+        <Text className="text-center text-meta text-muted dark:text-muted-dark" style={tabularNums}>
           Recorded {formatTimestamp(receipt.createdAt)}
         </Text>
 
         {!cancelled ? (
           showCancelForm ? (
             <FormSection title="Cancel this receipt">
-              <Text className="text-sm leading-5 text-muted dark:text-muted-dark">
+              <Text className="text-body text-muted dark:text-muted-dark">
                 Cancelling keeps this receipt in history for auditing and restores the unpaid balance on the linked invoice(s).
               </Text>
               <FormField
@@ -223,7 +225,7 @@ export default function PaymentReceiptDetailScreen() {
                 multiline
                 error={cancelError ?? undefined}
               />
-              <View className="flex-row gap-3">
+              <View className="flex-row gap-4">
                 <ActionButton
                   label="Keep receipt"
                   secondary
@@ -254,6 +256,6 @@ export default function PaymentReceiptDetailScreen() {
           )
         ) : null}
       </ScrollView>
-    </>
+    </View>
   );
 }

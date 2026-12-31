@@ -27,3 +27,44 @@ test("invoice input groups products by supplier and rejects duplicates within a 
   assert.throws(() => parsePurchaseInput({ ...input, suppliers: [{ ...first, items: [] }] }));
   assert.throws(() => parsePurchaseInput({ ...input, suppliers: [] }));
 });
+
+test("purchase input supports crate count plus optional loose pieces", () => {
+  const base = {
+    productId: "000000000000000000000001",
+    damagedQuantity: "3",
+    unitPriceMinor: 2000,
+    less: { type: "none" },
+    damageCreditMinor: 0,
+  };
+  const wrap = (item: Record<string, unknown>) => ({
+    businessDate: "2026-12-30",
+    idempotencyKey: "crate-purchase-test",
+    suppliers: [{ supplierId: "000000000000000000000002", creditAppliedMinor: 0, items: [item] }],
+  });
+
+  const withLoose = parsePurchaseInput(wrap({ ...base, crateCount: 2, loosePieces: 4, quantity: "28" }));
+  assert.equal(withLoose.suppliers[0].items[0].crateCount, 2);
+  assert.equal(withLoose.suppliers[0].items[0].loosePieces, 4);
+  assert.equal(withLoose.suppliers[0].items[0].quantity?.toString(), "28");
+  assert.equal(withLoose.suppliers[0].items[0].grossAmountMinor, null);
+
+  const withoutLoose = parsePurchaseInput(wrap({ ...base, crateCount: 2 }));
+  assert.equal(withoutLoose.suppliers[0].items[0].crateCount, 2);
+  assert.equal(withoutLoose.suppliers[0].items[0].loosePieces, 0);
+  assert.equal(withoutLoose.suppliers[0].items[0].quantity, null);
+
+  const onlyLoose = parsePurchaseInput(wrap({ ...base, crateCount: 0, loosePieces: 5 }));
+  assert.equal(onlyLoose.suppliers[0].items[0].crateCount, 0);
+  assert.equal(onlyLoose.suppliers[0].items[0].loosePieces, 5);
+
+  for (const invalid of [
+    { ...base, crateCount: 0, loosePieces: 0 },
+    { ...base, loosePieces: 4 },
+    { ...base, crateCount: 1.5 },
+    { ...base, crateCount: -1 },
+    { ...base, crateCount: 2, loosePieces: -1 },
+    { ...base, crateCount: 2, loosePieces: "4" },
+  ]) {
+    assert.throws(() => parsePurchaseInput(wrap(invalid)), { name: "ApiError" });
+  }
+});

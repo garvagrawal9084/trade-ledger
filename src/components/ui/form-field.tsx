@@ -39,10 +39,10 @@ export function FormField({
   return (
     <View className="gap-2">
       {label ? (
-        <Text className="text-sm font-semibold text-ink dark:text-ink-dark">{label}</Text>
+        <Text className="text-body font-semibold text-ink dark:text-ink-dark">{label}</Text>
       ) : null}
       <View
-        className={`min-h-14 flex-row gap-2 rounded-xl border bg-canvas px-4 dark:bg-canvas-dark ${
+        className={`min-h-14 flex-row gap-2 rounded-xl border bg-panel px-4 dark:bg-panel-dark ${
           inputProps.multiline ? "items-start" : "items-center"
         }`}
         style={{ borderCurve: "continuous", borderColor, boxShadow: ringShadow }}
@@ -63,7 +63,7 @@ export function FormField({
           selectionColor={colors.accent}
           onFocus={event => { setFocused(true); onFocus?.(event); }}
           onBlur={event => { setFocused(false); onBlur?.(event); }}
-          className="min-h-14 flex-1 py-3 text-base text-ink dark:text-ink-dark"
+          className="min-h-14 flex-1 py-2 text-body text-ink dark:text-ink-dark"
           style={style}
         />
         {clearable && typeof value === "string" && value.length > 0 && onClear ? (
@@ -83,12 +83,12 @@ export function FormField({
         ) : null}
       </View>
       {error ? (
-        <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+        <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
           {error}
         </Text>
       ) : null}
       {!error && hint ? (
-        <Text className="text-xs leading-4 text-muted dark:text-muted-dark">{hint}</Text>
+        <Text className="text-meta text-muted dark:text-muted-dark">{hint}</Text>
       ) : null}
     </View>
   );

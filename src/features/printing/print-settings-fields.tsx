@@ -76,7 +76,7 @@ export function PaperSizeDefaultsPicker({ value, onChange }: SizePickerProps) {
             accessibilityLabel={`${size.label}, ${size.subtitle}, ${size.description}`}
             testID={`print-default-size-${size.id}`}
             onPress={() => onChange(size.id)}
-            className={`min-h-14 flex-1 basis-[46%] justify-center rounded-xl border px-3 py-2.5 active:opacity-75 ${
+            className={`min-h-14 flex-1 basis-[46%] justify-center rounded-xl border px-4 py-2 active:opacity-75 ${
               selected
                 ? "border-accent bg-accentsoft dark:border-accent-dark dark:bg-accentsoft-dark"
                 : "border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
@@ -84,14 +84,14 @@ export function PaperSizeDefaultsPicker({ value, onChange }: SizePickerProps) {
             style={{ borderCurve: "continuous" }}
           >
             <Text
-              className={`text-sm font-bold ${
+              className={`text-body font-bold ${
                 selected ? "text-accent dark:text-accent-dark" : "text-ink dark:text-ink-dark"
               }`}
             >
               {size.label}
             </Text>
             <Text
-              className={`text-xs ${
+              className={`text-meta ${
                 selected ? "text-accent dark:text-accent-dark" : "text-muted dark:text-muted-dark"
               }`}
             >
@@ -111,48 +111,48 @@ export function InvoiceHeaderPreview({ settings }: { settings: PrintSettings }) 
 
   return (
     <View
-      className="gap-1.5 rounded-xl border p-4"
+      className="gap-2 rounded-xl border p-4"
       style={{
         borderCurve: "continuous",
         backgroundColor: "#FFFFFF",
         borderColor: "#D4D7D2",
       }}
     >
-      <Text className="text-[10px] font-semibold uppercase tracking-widest" style={{ color: "#666666" }}>
+      <Text className="text-meta font-semibold uppercase tracking-widest" style={{ color: "#666666" }}>
         Invoice header preview
       </Text>
       <View
-        className="flex-row items-start justify-between gap-3 pt-1"
-        style={{ borderBottomWidth: 2, borderBottomColor: "#111111", paddingBottom: 10 }}
+        className="flex-row items-start justify-between gap-4 pt-1"
+        style={{ borderBottomWidth: 2, borderBottomColor: "#111111", paddingBottom: 8 }}
       >
-        <View className="min-w-0 flex-1 gap-0.5">
-          <Text className="text-base font-bold" style={{ color: "#111111" }}>
+        <View className="min-w-0 flex-1 gap-1">
+          <Text className="text-body font-bold" style={{ color: "#111111" }}>
             {businessName}
           </Text>
           {address ? (
-            <Text className="text-xs leading-4" style={{ color: "#444444" }}>
+            <Text className="text-meta" style={{ color: "#444444" }}>
               {address}
             </Text>
           ) : (
-            <Text className="text-xs italic" style={{ color: "#888888" }}>
+            <Text className="text-meta italic" style={{ color: "#888888" }}>
               No address added
             </Text>
           )}
           {phone ? (
-            <Text className="text-xs leading-4" style={{ color: "#444444" }}>
+            <Text className="text-meta" style={{ color: "#444444" }}>
               Phone: {phone}
             </Text>
           ) : (
-            <Text className="text-xs italic" style={{ color: "#888888" }}>
+            <Text className="text-meta italic" style={{ color: "#888888" }}>
               No phone added
             </Text>
           )}
         </View>
         <View className="items-end">
-          <Text className="text-[10px] font-bold tracking-wider" style={{ color: "#111111" }}>
+          <Text className="text-meta font-bold tracking-wider" style={{ color: "#111111" }}>
             PURCHASE INVOICE
           </Text>
-          <Text className="text-xs font-semibold" style={{ color: "#555555" }}>
+          <Text className="text-meta font-semibold" style={{ color: "#555555" }}>
             INV-0001
           </Text>
         </View>

@@ -32,7 +32,15 @@ export function createPurchase(draft: PurchaseDraft, totals: ReturnType<typeof p
     ...(draft.invoiceNumber.trim() ? { supplierInvoiceNumber: draft.invoiceNumber.trim() } : {}),
     suppliers: draft.suppliers.map((group, index) => ({ supplierId: group.supplier.id,
       creditAppliedMinor: totals.suppliers[index].applied,
-      items: totals.suppliers[index].items.map(({ productId, quantity, damagedQuantity, unitPriceMinor, less, damageCreditMinor }) => ({ productId, quantity, damagedQuantity, unitPriceMinor, less, damageCreditMinor })),
+      items: totals.suppliers[index].items.map(({ productId, quantity, crateCount, loosePieces, damagedQuantity, unitPriceMinor, less, damageCreditMinor }) => ({
+        productId,
+        quantity,
+        ...(crateCount !== null ? { crateCount, loosePieces: loosePieces ?? 0 } : {}),
+        damagedQuantity,
+        unitPriceMinor,
+        less,
+        damageCreditMinor,
+      })),
     })),
   } });
 }
@@ -96,10 +104,25 @@ function readOptionalDamageTreatment(value: unknown): "reportedOnly" | "credited
   throw new ApiError("Invalid damage treatment returned.", "INVALID_RESPONSE");
 }
 
+function readOptionalPositiveInt(value: unknown) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value;
+  throw new ApiError("Invalid pieces per crate returned.", "INVALID_RESPONSE");
+}
+
+function readOptionalNonnegativeInt(value: unknown) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  throw new ApiError("Invalid crate count returned.", "INVALID_RESPONSE");
+}
+
 export type PurchaseLineDetail = {
   productId: string;
   productName: string;
   unit: string | null;
+  piecesPerCrate?: number | null;
+  crateCount?: number | null;
+  loosePieces?: number | null;
   quantity: string;
   damagedQuantity: string;
   unitPriceMinor: number;
@@ -121,6 +144,9 @@ function readItems(value: unknown): PurchaseLineDetail[] {
       productId: line.productId,
       productName: line.productName,
       unit: typeof line.unit === "string" && line.unit.trim() ? line.unit.trim() : null,
+      piecesPerCrate: readOptionalPositiveInt(line.piecesPerCrate),
+      crateCount: readOptionalNonnegativeInt(line.crateCount),
+      loosePieces: readOptionalNonnegativeInt(line.loosePieces),
       quantity: line.quantity,
       damagedQuantity: line.damagedQuantity,
       unitPriceMinor: readMinor(line.unitPriceMinor),

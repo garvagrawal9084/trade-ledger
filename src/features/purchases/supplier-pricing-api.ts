@@ -10,6 +10,7 @@ export type SupplierPrice = MasterRecord & {
   productActive: boolean;
   supplierActive: boolean;
   unit: string | null;
+  piecesPerCrate: number | null;
   currency: string;
   purchasePriceMinor: number;
   less: Discount;
@@ -22,6 +23,12 @@ export type SupplierPriceInput = {
   less: Discount;
   active: boolean;
 };
+
+function readPiecesPerCrate(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value;
+  throw new ApiError("Invalid pieces-per-crate returned.", "INVALID_RESPONSE");
+}
 
 export function readSupplierPrice(value: unknown): SupplierPrice {
   const row = readObject(value);
@@ -37,7 +44,7 @@ export function readSupplierPrice(value: unknown): SupplierPrice {
     typeof currency !== "string" || typeof purchasePriceMinor !== "number" || !Number.isSafeInteger(purchasePriceMinor) || purchasePriceMinor < 0) {
     throw new ApiError("Invalid supplier pricing returned.", "INVALID_RESPONSE");
   }
-  return { ...readMasterRecord(row), productId, supplierId, supplierName, productName, productActive, supplierActive, unit, currency, purchasePriceMinor, less: discount };
+  return { ...readMasterRecord(row), productId, supplierId, supplierName, productName, productActive, supplierActive, unit, piecesPerCrate: readPiecesPerCrate(row.piecesPerCrate), currency, purchasePriceMinor, less: discount };
 }
 
 export const supplierPricesApi = createMasterDataApi<SupplierPrice, SupplierPriceInput>("supplier-products", readSupplierPrice);

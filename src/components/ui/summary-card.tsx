@@ -21,8 +21,8 @@ export function SummaryRow({ label, value, tone = "default" }: RowProps) {
 
   return (
     <View className="flex-row items-center justify-between gap-4">
-      <Text className="flex-1 text-sm text-muted dark:text-muted-dark">{label}</Text>
-      <Text className={`text-sm ${valueClass}`} style={tabularNums}>
+      <Text className="flex-1 text-body text-muted dark:text-muted-dark">{label}</Text>
+      <Text className={`text-body ${valueClass}`} style={tabularNums}>
         {value}
       </Text>
     </View>
@@ -47,17 +47,17 @@ export function SummaryCard({ title, children, totalLabel, totalValue, footer }:
     >
       <Text
         accessibilityRole="header"
-        className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+        className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
       >
         {title}
       </Text>
       <View className="gap-2">{children}</View>
       {totalLabel && totalValue ? (
-        <View className="flex-row items-center justify-between gap-4 border-t border-line pt-3 dark:border-line-dark">
-          <Text className="text-base font-bold text-ink dark:text-ink-dark">{totalLabel}</Text>
+        <View className="flex-row items-center justify-between gap-4 border-t border-line pt-4 dark:border-line-dark">
+          <Text className="text-body font-bold text-ink dark:text-ink-dark">{totalLabel}</Text>
           <Text
             selectable
-            className="text-xl font-bold tracking-tight text-accent dark:text-accent-dark"
+            className="text-heading font-bold tracking-tight text-accent dark:text-accent-dark"
             style={tabularNums}
           >
             {totalValue}
@@ -65,7 +65,7 @@ export function SummaryCard({ title, children, totalLabel, totalValue, footer }:
         </View>
       ) : null}
       {footer ? (
-        <View className="gap-2 border-t border-line pt-3 dark:border-line-dark">{footer}</View>
+        <View className="gap-2 border-t border-line pt-4 dark:border-line-dark">{footer}</View>
       ) : null}
     </View>
   );

@@ -1,0 +1,6 @@
+{
+  "meta": { "size": 13, "lineHeight": 18 },
+  "body": { "size": 16, "lineHeight": 24 },
+  "heading": { "size": 20, "lineHeight": 26 },
+  "metric": { "size": 40, "lineHeight": 46 }
+}

@@ -19,17 +19,19 @@ import { errorMessage } from "@/services/api";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney, moneyInput, parseMoneyMinor } from "@/utils/money";
+import { cratePriceMinor } from "@/utils/quantity";
 import { CatalogPicker } from "./catalog-picker";
 import { parsePurchaseDiscount } from "./draft";
 import { pricesForSupplier, supplierPricesApi, type SupplierPrice } from "./supplier-pricing-api";
 
-type Editor = { id?: string; productId: string; name: string; price: string; discountMode: DiscountMode; discountValue: string; active: boolean };
+type Editor = { id?: string; productId: string; name: string; piecesPerCrate: number | null; price: string; discountMode: DiscountMode; discountValue: string; active: boolean };
 
 function fromProduct(product: Product): Editor {
   const discount = product.defaultLess;
   return {
     productId: product.id,
     name: product.name,
+    piecesPerCrate: product.piecesPerCrate,
     price: moneyInput(product.defaultPurchasePriceMinor),
     discountMode: discount?.type ?? "unset",
     discountValue: discount?.type === "percentage" ? discount.percentage : discount?.type === "perUnit" || discount?.type === "fixedLine" ? moneyInput(discount.amountMinor) : "",
@@ -43,6 +45,7 @@ function fromPrice(price: SupplierPrice): Editor {
     id: price.id,
     productId: price.productId,
     name: price.productName,
+    piecesPerCrate: price.piecesPerCrate,
     price: moneyInput(price.purchasePriceMinor),
     discountMode: discount.type,
     discountValue: discount.type === "percentage" ? discount.percentage : discount.type === "perUnit" || discount.type === "fixedLine" ? moneyInput(discount.amountMinor) : "",
@@ -104,6 +107,11 @@ export function SupplierPricingScreen({ supplierId }: { supplierId: string }) {
         singular="product"
         plural="products"
         selectedIds={[]}
+        details={product =>
+          product.piecesPerCrate !== null
+            ? `Default: ${formatMoney(product.defaultPurchasePriceMinor, product.currency)} / pc · ${product.piecesPerCrate} pcs/crate`
+            : `${formatMoney(product.defaultPurchasePriceMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""}`
+        }
         onSelect={product => { setEditor(fromProduct(product)); setChoosing(false); setError(null); }}
         onClose={() => setChoosing(false)}
         onCreate={() => router.push("/purchases/products/new")}
@@ -112,6 +120,10 @@ export function SupplierPricingScreen({ supplierId }: { supplierId: string }) {
   }
 
   if (editor) {
+    const parsedPriceMinor = parseMoneyMinor(editor.price);
+    const crateTotalMinor = editor.piecesPerCrate !== null && parsedPriceMinor !== null
+      ? cratePriceMinor(parsedPriceMinor, editor.piecesPerCrate)
+      : null;
     return (
       <FormFrame
         label="Save supplier pricing"
@@ -122,15 +134,16 @@ export function SupplierPricingScreen({ supplierId }: { supplierId: string }) {
       >
         <FormSection title={editor.name}>
           <FormField
-            label="Supplier purchase price (₹)"
+            label={editor.piecesPerCrate !== null ? "Supplier purchase price per piece (₹)" : "Supplier purchase price (₹)"}
+            hint={crateTotalMinor !== null ? `${formatMoney(crateTotalMinor)} per crate (${editor.piecesPerCrate} pcs)` : undefined}
             value={editor.price}
             keyboardType="decimal-pad"
             onChangeText={price => setEditor(previous => previous && ({ ...previous, price }))}
           />
           <View className="gap-2">
-            <Text className="text-sm font-semibold text-ink dark:text-ink-dark">Company LESS</Text>
+            <Text className="text-body font-semibold text-ink dark:text-ink-dark">Company LESS</Text>
             <View
-              className="rounded-xl border border-line bg-canvas px-3 py-2 dark:border-line-dark dark:bg-canvas-dark"
+              className="rounded-xl border border-line bg-canvas px-4 py-2 dark:border-line-dark dark:bg-canvas-dark"
               style={{ borderCurve: "continuous" }}
             >
               <Host matchContents={{ vertical: true }} style={{ width: "100%" }}>
@@ -169,34 +182,29 @@ export function SupplierPricingScreen({ supplierId }: { supplierId: string }) {
     <View className="flex-1 bg-canvas dark:bg-canvas-dark">
       <FlatList
         className="flex-1"
-        contentContainerClassName="w-full max-w-2xl self-center gap-3 px-4 pb-6 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-4 px-4 pb-6 pt-4 sm:px-6"
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         data={results?.data ?? []}
         keyExtractor={item => item.id}
         ListHeaderComponent={(
-          <View className="pb-1">
-            <View
-              className="rounded-2xl bg-panel p-1 dark:bg-panel-dark"
-              style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
-            >
-              <FormField
-                accessibilityLabel="Search supplier products"
-                placeholder="Search assigned products…"
-                value={list.search}
-                onChangeText={list.setSearch}
-                leadingIcon={{ ios: "magnifyingglass", android: "search", web: "search" }}
-                clearable
-                onClear={() => list.setSearch("")}
-              />
-            </View>
+          <View className="pb-2">
+            <FormField
+              accessibilityLabel="Search supplier products"
+              placeholder="Search assigned products…"
+              value={list.search}
+              onChangeText={list.setSearch}
+              leadingIcon={{ ios: "magnifyingglass", android: "search", web: "search" }}
+              clearable
+              onClear={() => list.setSearch("")}
+            />
           </View>
         )}
         renderItem={({ item }) => (
           <Pressable
             onPress={() => { setEditor(fromPrice(item)); setError(null); }}
             accessibilityRole="button"
-            className="flex-row items-center gap-3 rounded-2xl border border-line bg-panel p-4 active:bg-surface dark:border-line-dark dark:bg-panel-dark dark:active:bg-surface-dark"
+            className="flex-row items-center gap-4 rounded-2xl border border-line bg-panel p-4 active:bg-surface dark:border-line-dark dark:bg-panel-dark dark:active:bg-surface-dark"
             style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
           >
             <IconTile
@@ -206,7 +214,7 @@ export function SupplierPricingScreen({ supplierId }: { supplierId: string }) {
             />
             <View className="min-w-0 flex-1 gap-1">
               <View className="flex-row flex-wrap items-center gap-2">
-                <Text className="flex-shrink text-base font-semibold text-ink dark:text-ink-dark">
+                <Text className="flex-shrink text-body font-semibold text-ink dark:text-ink-dark">
                   {item.productName}
                 </Text>
                 <StatusBadge
@@ -215,8 +223,9 @@ export function SupplierPricingScreen({ supplierId }: { supplierId: string }) {
                   dot
                 />
               </View>
-              <Text className="text-sm font-semibold text-accent dark:text-accent-dark" style={tabularNums}>
+              <Text className="text-body font-semibold text-accent dark:text-accent-dark" style={tabularNums}>
                 {formatMoney(item.purchasePriceMinor)}
+                {item.piecesPerCrate !== null ? ` / pc · ${item.piecesPerCrate} pcs/crate` : ""}
               </Text>
             </View>
             <SymbolView
@@ -250,7 +259,7 @@ export function SupplierPricingScreen({ supplierId }: { supplierId: string }) {
         }
         ListFooterComponent={
           results && results.pagination.totalPages > 1 ? (
-            <View className="flex-row items-center justify-between gap-3 pt-2">
+            <View className="flex-row items-center justify-between gap-4 pt-2">
               <ActionButton
                 label="Previous"
                 secondary
@@ -258,7 +267,7 @@ export function SupplierPricingScreen({ supplierId }: { supplierId: string }) {
                 disabled={list.page <= 1}
                 onPress={() => list.setPage(page => page - 1)}
               />
-              <Text className="text-xs font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
+              <Text className="text-meta font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
                 Page {list.page} of {results.pagination.totalPages}
               </Text>
               <ActionButton

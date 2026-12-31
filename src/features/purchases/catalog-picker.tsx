@@ -35,7 +35,7 @@ export function CatalogPicker<T extends MasterRecord>({
     <View className="flex-1 bg-canvas dark:bg-canvas-dark">
       <FlatList
         className="flex-1"
-        contentContainerClassName="w-full max-w-2xl self-center gap-3 px-4 pb-6 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-4 px-4 pb-6 pt-4 sm:px-6"
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         data={results?.data ?? []}
@@ -43,44 +43,39 @@ export function CatalogPicker<T extends MasterRecord>({
         refreshing={list.refreshing && !!results}
         onRefresh={list.refresh}
         ListHeaderComponent={(
-          <View className="gap-3 pb-1">
-            <View
-              className="rounded-2xl bg-panel p-1 dark:bg-panel-dark"
-              style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
-            >
-              <FormField
-                accessibilityLabel={`Search ${plural}`}
-                value={list.search}
-                onChangeText={list.setSearch}
-                placeholder={`Find a ${singular}…`}
-                autoCorrect={false}
-                returnKeyType="search"
-                leadingIcon={{ ios: "magnifyingglass", android: "search", web: "search" }}
-                clearable
-                onClear={() => list.setSearch("")}
-                testID={`search-${plural}`}
-              />
-            </View>
+          <View className="gap-4 pb-2">
+            <FormField
+              accessibilityLabel={`Search ${plural}`}
+              value={list.search}
+              onChangeText={list.setSearch}
+              placeholder={`Find a ${singular}…`}
+              autoCorrect={false}
+              returnKeyType="search"
+              leadingIcon={{ ios: "magnifyingglass", android: "search", web: "search" }}
+              clearable
+              onClear={() => list.setSearch("")}
+              testID={`search-${plural}`}
+            />
             {list.refreshError ? (
               <View
                 className="gap-2 rounded-2xl border border-danger bg-dangersoft p-4 dark:border-danger-dark dark:bg-dangersoft-dark"
                 style={{ borderCurve: "continuous" }}
               >
-                <Text accessibilityRole="alert" className="text-xs text-danger dark:text-danger-dark">
+                <Text accessibilityRole="alert" className="text-meta text-danger dark:text-danger-dark">
                   Showing last loaded results. {list.refreshError}
                 </Text>
                 <ActionButton label="Try again" secondary compact onPress={list.refresh} />
               </View>
             ) : null}
             {selectionError ? (
-              <Text accessibilityRole="alert" className="px-1 text-xs font-medium text-danger dark:text-danger-dark">
+              <Text accessibilityRole="alert" className="px-1 text-meta font-medium text-danger dark:text-danger-dark">
                 {selectionError}
               </Text>
             ) : null}
             {multiple ? (
               <Text
                 accessibilityLiveRegion="polite"
-                className="px-1 text-xs font-semibold uppercase tracking-widest text-accent dark:text-accent-dark"
+                className="px-1 text-meta font-semibold uppercase tracking-widest text-accent dark:text-accent-dark"
                 style={tabularNums}
               >
                 {selectedIds.length} selected
@@ -98,7 +93,7 @@ export function CatalogPicker<T extends MasterRecord>({
               disabled={!!multiple && selected}
               onPress={() => onSelect(item)}
               testID={`select-${singular}-${item.id}`}
-              className={`min-h-16 flex-row items-center gap-3 rounded-2xl border p-4 active:opacity-80 ${
+              className={`min-h-16 flex-row items-center gap-4 rounded-2xl border p-4 active:opacity-80 ${
                 selected
                   ? "border-accentborder bg-accenttint dark:border-accentborder-dark dark:bg-accenttint-dark"
                   : "border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
@@ -106,9 +101,9 @@ export function CatalogPicker<T extends MasterRecord>({
               style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
             >
               <View className="min-w-0 flex-1 gap-1">
-                <Text className="text-base font-semibold text-ink dark:text-ink-dark">{item.name}</Text>
+                <Text className="text-body font-semibold text-ink dark:text-ink-dark">{item.name}</Text>
                 {details ? (
-                  <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                  <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                     {details(item)}
                   </Text>
                 ) : null}
@@ -147,7 +142,7 @@ export function CatalogPicker<T extends MasterRecord>({
         }
         ListFooterComponent={
           results && results.pagination.totalPages > 1 ? (
-            <View className="flex-row items-center justify-between gap-3 pt-2">
+            <View className="flex-row items-center justify-between gap-4 pt-2">
               <ActionButton
                 label="Previous"
                 secondary
@@ -155,7 +150,7 @@ export function CatalogPicker<T extends MasterRecord>({
                 disabled={list.page === 1 || list.refreshing}
                 onPress={() => list.setPage(page => Math.max(1, page - 1))}
               />
-              <Text className="text-xs font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
+              <Text className="text-meta font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
                 Page {list.page} of {results.pagination.totalPages}
               </Text>
               <ActionButton

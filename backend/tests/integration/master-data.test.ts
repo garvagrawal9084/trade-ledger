@@ -75,7 +75,13 @@ async function request(path: string, method = "GET", body?: unknown) {
 
 test("existing purchase collections can be upgraded to support supplier groups", async () => {
   const database = mongoose.connection.db!;
+  const previousProduct = createCollectionValidator(Product.schema);
+  delete previousProduct.$jsonSchema.properties?.piecesPerCrate;
+  await database.command({ collMod: "products", validator: previousProduct });
   const previous = createCollectionValidator(Purchase.schema);
+  delete previous.$jsonSchema.properties?.items?.items?.properties?.piecesPerCrate;
+  delete previous.$jsonSchema.properties?.items?.items?.properties?.crateCount;
+  delete previous.$jsonSchema.properties?.items?.items?.properties?.loosePieces;
   delete previous.$jsonSchema.properties?.suppliers;
   delete previous.$jsonSchema.properties?.items?.items?.properties?.supplierId;
   await database.command({ collMod: "purchases", validator: previous });
@@ -369,4 +375,86 @@ test("one invoice saves all supplier deliveries and applies credits independentl
   assert.equal(rejected.status, 400);
   assert.equal(await Purchase.countDocuments(), countBefore + 1);
   assert.equal((await request(`/purchases/credit-balance/${firstSupplier.id}`)).body.data.balanceMinor, 200);
+});
+
+test("crate purchases compute piece totals server-side and preserve snapshots", async () => {
+  const supplier = (await request("/suppliers", "POST", { name: "Bakery Crate Supplier" })).body.data;
+  const crateProduct = (await request("/products", "POST", {
+    name: "Perfect Bread 450g",
+    unit: "crate",
+    piecesPerCrate: 12,
+    defaultPurchasePriceMinor: 2000,
+    defaultSalePriceMinor: 2500,
+  })).body.data;
+  assert.equal(crateProduct.unit, "crate");
+  assert.equal(crateProduct.piecesPerCrate, 12);
+
+  const pieceProduct = (await request("/products", "POST", {
+    name: "Loose Bun",
+    unit: "piece",
+    defaultPurchasePriceMinor: 500,
+    defaultSalePriceMinor: 700,
+  })).body.data;
+  assert.equal(pieceProduct.piecesPerCrate, null);
+
+  for (const [productId, price] of [[crateProduct.id, 2000], [pieceProduct.id, 500]]) {
+    assert.equal((await request("/supplier-products", "POST", {
+      supplierId: supplier.id,
+      productId,
+      purchasePriceMinor: price,
+      less: { type: "none" },
+    })).status, 201);
+  }
+
+  const sp = await request(`/supplier-products?supplierId=${supplier.id}&status=active`);
+  assert.equal(sp.body.data.find((item: { productId: string }) => item.productId === crateProduct.id).piecesPerCrate, 12);
+
+  const purchase = await request("/purchases", "POST", {
+    businessDate: "2026-12-30",
+    idempotencyKey: "crate-integration-1",
+    suppliers: [{
+      supplierId: supplier.id,
+      creditAppliedMinor: 0,
+      items: [{
+        productId: crateProduct.id,
+        crateCount: 2,
+        loosePieces: 4,
+        damagedQuantity: "3",
+        unitPriceMinor: 2000,
+        less: { type: "none" },
+        damageCreditMinor: 0,
+      }],
+    }],
+  });
+  assert.equal(purchase.status, 201, JSON.stringify(purchase.body));
+  assert.equal(purchase.body.data.netTotalMinor, 56000);
+
+  const detail = (await request(`/purchases/${purchase.body.data.id}`)).body.data;
+  assert.equal(detail.items[0].piecesPerCrate, 12);
+  assert.equal(detail.items[0].crateCount, 2);
+  assert.equal(detail.items[0].loosePieces, 4);
+  assert.equal(detail.items[0].quantity, "28");
+  assert.equal(detail.items[0].damagedQuantity, "3");
+
+  // Rejects mismatched submitted quantity, damage > total pieces, and crate input on non-crate products.
+  for (const badItem of [
+    { productId: crateProduct.id, crateCount: 2, loosePieces: 0, quantity: "25", damagedQuantity: "0", unitPriceMinor: 2000, less: { type: "none" }, damageCreditMinor: 0 },
+    { productId: crateProduct.id, crateCount: 1, loosePieces: 0, damagedQuantity: "13", unitPriceMinor: 2000, less: { type: "none" }, damageCreditMinor: 0 },
+    { productId: pieceProduct.id, crateCount: 1, loosePieces: 0, damagedQuantity: "0", unitPriceMinor: 500, less: { type: "none" }, damageCreditMinor: 0 },
+  ]) {
+    const rejected = await request("/purchases", "POST", {
+      businessDate: "2026-12-30",
+      idempotencyKey: `crate-bad-${Math.random()}`,
+      suppliers: [{ supplierId: supplier.id, creditAppliedMinor: 0, items: [badItem] }],
+    });
+    assert.equal(rejected.status, 400);
+  }
+
+  // Changing piecesPerCrate later does not alter historical purchase snapshots.
+  const updated = await request(`/products/${crateProduct.id}`, "PATCH", { piecesPerCrate: 10 });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.data.piecesPerCrate, 10);
+  const reloaded = (await request(`/purchases/${purchase.body.data.id}`)).body.data;
+  assert.equal(reloaded.items[0].piecesPerCrate, 12);
+  assert.equal(reloaded.items[0].quantity, "28");
 });

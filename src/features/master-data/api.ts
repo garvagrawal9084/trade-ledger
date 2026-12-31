@@ -52,16 +52,18 @@ function readPage<T>(payload: unknown, decode: (value: unknown) => T): Page<T> {
 }
 
 const supplierProductCaches = new Map<string, ReturnType<typeof createMasterListCache<MasterRecord>>>();
+const areaProductCaches = new Map<string, ReturnType<typeof createMasterListCache<MasterRecord>>>();
 
-function getSupplierProductCache<RecordType extends MasterRecord>(
+function getScopedCache<RecordType extends MasterRecord>(
+  store: Map<string, ReturnType<typeof createMasterListCache<MasterRecord>>>,
   scope: Record<string, string>,
   decode: (value: unknown) => RecordType,
 ) {
   const scopeKey = JSON.stringify(Object.entries(scope).sort(([a], [b]) => a.localeCompare(b)));
-  let cache = supplierProductCaches.get(scopeKey);
+  let cache = store.get(scopeKey);
   if (!cache) {
     cache = createMasterListCache<RecordType>({ validate: decode }) as unknown as ReturnType<typeof createMasterListCache<MasterRecord>>;
-    supplierProductCaches.set(scopeKey, cache);
+    store.set(scopeKey, cache);
   }
   return cache as unknown as ReturnType<typeof createMasterListCache<RecordType>>;
 }
@@ -70,29 +72,43 @@ function invalidateSupplierProductCaches() {
   supplierProductCaches.forEach(cache => cache.invalidate());
 }
 
+function invalidateAreaProductCaches() {
+  areaProductCaches.forEach(cache => cache.invalidate());
+}
+
 export function createMasterDataApi<RecordType extends MasterRecord, Input>(
-  resource: "products" | "suppliers" | "drivers" | "supplier-products",
+  resource: "products" | "suppliers" | "drivers" | "areas" | "supplier-products" | "area-products",
   decode: (value: unknown) => RecordType,
   scope: Record<string, string> = {},
 ) {
   const path = `/${resource}`;
   const decodeRecord = (payload: unknown) => decode(readObject(payload).data);
-  const listCache = resource === "products" || resource === "suppliers" || resource === "drivers"
-    ? createMasterListCache<RecordType>({
-      storage: cacheStorage,
-      storageKey: `master-list-v1-${resource}`,
-      validate: decode,
-    })
-    : getSupplierProductCache(scope, decode);
+  const listCache =
+    resource === "products" || resource === "suppliers" || resource === "drivers" || resource === "areas"
+      ? createMasterListCache<RecordType>({
+        storage: cacheStorage,
+        storageKey: `master-list-v1-${resource}`,
+        validate: decode,
+      })
+      : resource === "supplier-products"
+        ? getScopedCache(supplierProductCaches, scope, decode)
+        : getScopedCache(areaProductCaches, scope, decode);
 
   const invalidate = () => {
     if (resource === "supplier-products") {
       invalidateSupplierProductCaches();
       return;
     }
+    if (resource === "area-products") {
+      invalidateAreaProductCaches();
+      return;
+    }
     listCache.invalidate();
     if (resource === "products" || resource === "suppliers") {
       invalidateSupplierProductCaches();
+    }
+    if (resource === "products" || resource === "areas") {
+      invalidateAreaProductCaches();
     }
   };
 

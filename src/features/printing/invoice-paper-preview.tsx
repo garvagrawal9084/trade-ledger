@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import type { PurchaseDetail } from "@/features/purchases/purchase-api";
 import { formatMoney } from "@/utils/money";
+import { formatCrateBreakdown } from "@/utils/quantity";
 import type { PaperSizePreset } from "./paper-sizes";
 import type { PrintSettings } from "./print-settings";
 import {
@@ -292,7 +293,7 @@ export function InvoicePaperPreview({ invoice, settings, preset, html }: Props) 
                       </Text>
                     </View>
                     <Text style={[{ fontSize: isNarrow ? 9 : 10, color: "#333333" }, tabular]}>
-                      {line.quantity} {line.unit ?? "units"} × {formatMoney(line.unitPriceMinor, currency)}
+                      {formatCrateBreakdown(line)} × {formatMoney(line.unitPriceMinor, currency)}
                     </Text>
                     {lessText !== "—" && lessText !== "None" ? (
                       <Text style={{ fontSize: isNarrow ? 9 : 9.5, color: "#333333" }}>

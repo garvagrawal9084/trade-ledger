@@ -59,37 +59,37 @@ export function PrintSettingsSheet({ isPresented, initialSettings, onDismiss, on
         className="flex-1 bg-canvas dark:bg-canvas-dark"
         style={{ paddingTop: process.env.EXPO_OS === "ios" ? 12 : Math.max(insets.top, 12) }}
       >
-        <View className="flex-row items-center justify-between gap-3 border-b border-line px-5 pb-3 pt-2 dark:border-line-dark">
-          <Text accessibilityRole="header" className="min-w-0 flex-1 text-lg font-bold text-ink dark:text-ink-dark">
+        <View className="flex-row items-center justify-between gap-4 border-b border-line px-4 pb-4 pt-2 dark:border-line-dark">
+          <Text accessibilityRole="header" className="min-w-0 flex-1 text-heading font-bold text-ink dark:text-ink-dark">
             Business header &amp; defaults
           </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Close business header settings"
             onPress={onDismiss}
-            className="min-h-10 justify-center rounded-lg px-2 active:opacity-70"
+            className="min-h-11 justify-center rounded-lg px-2 active:opacity-70"
           >
-            <Text className="text-sm font-semibold text-accent dark:text-accent-dark">Close</Text>
+            <Text className="text-body font-semibold text-accent dark:text-accent-dark">Close</Text>
           </Pressable>
         </View>
 
         <ScrollView
           className="flex-1"
-          contentContainerClassName="w-full max-w-2xl self-center gap-5 px-5 pt-4"
+          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4 sm:px-6"
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 16 }}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
         >
-          <Text className="text-sm leading-5 text-muted dark:text-muted-dark">
+          <Text className="text-body text-muted dark:text-muted-dark">
             Shown at the top of printed invoices and PDFs. Saved on this device only.
           </Text>
 
           {saveError ? (
             <View
-              className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+              className="rounded-2xl border border-danger bg-dangersoft px-4 py-4 dark:border-danger-dark dark:bg-dangersoft-dark"
               style={{ borderCurve: "continuous" }}
             >
-              <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
+              <Text accessibilityRole="alert" className="text-body text-danger dark:text-danger-dark">
                 {saveError}
               </Text>
             </View>
@@ -100,7 +100,7 @@ export function PrintSettingsSheet({ isPresented, initialSettings, onDismiss, on
           <BusinessHeaderFields draft={draft} errors={errors} onChange={change} />
 
           <View className="gap-2">
-            <Text className="text-sm font-semibold text-ink dark:text-ink-dark">
+            <Text className="text-body font-semibold text-ink dark:text-ink-dark">
               Default print size
             </Text>
             <PaperSizeDefaultsPicker

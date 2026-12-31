@@ -1,5 +1,5 @@
 import { router, Stack, usePreventRemove } from "expo-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
@@ -8,6 +8,7 @@ import { DocumentHero } from "@/components/ui/document-hero";
 import { FormField } from "@/components/ui/form-field";
 import { FormSection } from "@/components/ui/form-section";
 import { SummaryCard, SummaryRow } from "@/components/ui/summary-card";
+import { areasApi } from "@/features/areas/api";
 import { driversApi } from "@/features/drivers/api";
 import type { MasterRecord } from "@/features/master-data/api";
 import { productsApi, type Product } from "@/features/products/api";
@@ -17,7 +18,8 @@ import { CatalogPicker } from "@/features/purchases/catalog-picker";
 import { errorMessage } from "@/services/api";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
-import { formatMoney } from "@/utils/money";
+import { formatMoney, moneyInput } from "@/utils/money";
+import { loadActiveAreaPriceMap } from "./area-pricing-api";
 import {
   computeDispatchTotals,
   computeSettledTotals,
@@ -29,6 +31,7 @@ import {
   validateDispatchDraft,
   type DriverDispatchDraft,
   type DriverSaleLineInput,
+  type DriverSaleLinePriceSource,
 } from "./draft";
 import {
   createDriverSale,
@@ -37,9 +40,50 @@ import {
   type DriverSaleDetail,
 } from "./driver-sale-api";
 
-type Stage = "form" | "driver" | "products" | "review" | "saved";
+type Stage = "form" | "driver" | "area" | "products" | "review" | "saved";
+type AreaPriceState = {
+  areaId: string;
+  reload: number;
+  prices: Map<string, number> | null;
+  error: string | null;
+};
 const addIcon = { ios: "plus", android: "add", web: "add" } as const;
 const removeIcon = { ios: "trash", android: "delete_outline", web: "delete_outline" } as const;
+
+function priceSourceLabel(source?: DriverSaleLinePriceSource) {
+  if (source === "area") return "Area price";
+  if (source === "manual") return "Custom price";
+  if (source === "saved") return "Saved price";
+  return "Default price";
+}
+
+function applyAreaPricesToLines(
+  lines: DriverSaleLineInput[],
+  prices: Map<string, number>,
+  overwriteAll: boolean,
+): DriverSaleLineInput[] {
+  return lines.map(line => {
+    if (!overwriteAll && (line.priceSource === "manual" || line.priceSource === "saved")) {
+      return line;
+    }
+    const areaPrice = prices.get(line.productId);
+    if (areaPrice !== undefined) {
+      return {
+        ...line,
+        saleUnitPrice: moneyInput(areaPrice),
+        priceSource: "area",
+      };
+    }
+    if (line.defaultSalePriceMinor !== undefined) {
+      return {
+        ...line,
+        saleUnitPrice: moneyInput(line.defaultSalePriceMinor),
+        priceSource: "default",
+      };
+    }
+    return line;
+  });
+}
 
 function confirmAction(title: string, message: string, action: string, onConfirm: () => void) {
   if (process.env.EXPO_OS === "web" && typeof window !== "undefined") {
@@ -73,10 +117,55 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState<DriverSaleDetail | null>(null);
+  const [areaPriceReload, setAreaPriceReload] = useState(0);
+  const [areaPriceState, setAreaPriceState] = useState<AreaPriceState | null>(null);
+  const pendingAreaRefresh = useRef<{ areaId: string; overwriteAll: boolean } | null>(null);
   const lock = useRef(false);
   const [requestId] = useState(newDispatchIdempotencyKey);
 
+  const selectedAreaId = draft.area?.id ?? null;
+  const activeAreaPrices =
+    selectedAreaId && areaPriceState?.areaId === selectedAreaId && areaPriceState.reload === areaPriceReload
+      ? areaPriceState.prices
+      : null;
+  const areaPriceError =
+    selectedAreaId && areaPriceState?.areaId === selectedAreaId && areaPriceState.reload === areaPriceReload
+      ? areaPriceState.error
+      : null;
+  const areaPriceLoading = !!selectedAreaId && activeAreaPrices === null && !areaPriceError;
+
+  useEffect(() => {
+    if (!selectedAreaId) return;
+    const controller = new AbortController();
+    loadActiveAreaPriceMap(selectedAreaId, controller.signal)
+      .then(prices => {
+        if (controller.signal.aborted) return;
+        setAreaPriceState({ areaId: selectedAreaId, reload: areaPriceReload, prices, error: null });
+        const pending = pendingAreaRefresh.current;
+        if (pending && pending.areaId === selectedAreaId) {
+          pendingAreaRefresh.current = null;
+          setDraft(previous => ({
+            ...previous,
+            lines: applyAreaPricesToLines(previous.lines, prices, pending.overwriteAll),
+          }));
+        }
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        pendingAreaRefresh.current = null;
+        setAreaPriceState({
+          areaId: selectedAreaId,
+          reload: areaPriceReload,
+          prices: null,
+          error: errorMessage(error),
+        });
+      });
+    return () => controller.abort();
+  }, [selectedAreaId, areaPriceReload]);
+
+  const requireArea = !isEdit || initialSale.areaId !== null;
   const validation = validateDispatchDraft(draft, {
+    requireArea,
     requireReturned: isFinalizedEdit,
     requireReason: isFinalizedEdit,
   });
@@ -95,7 +184,7 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
 
   const dirty = isEdit
     ? JSON.stringify(draft) !== JSON.stringify(initialSnapshot)
-    : draft.businessDate !== initialDate || draft.driver !== null || draft.lines.length > 0;
+    : draft.businessDate !== initialDate || draft.driver !== null || draft.area !== null || draft.lines.length > 0;
 
   const disablePrevention = usePreventRemove(
     stage !== "saved" && (dirty || stage !== "form"),
@@ -124,8 +213,46 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
     setStage("form");
   }
 
+  function applySelectedArea(area: MasterRecord, overwriteAll: boolean) {
+    pendingAreaRefresh.current = { areaId: area.id, overwriteAll };
+    setDraft(previous => ({
+      ...previous,
+      area: { id: area.id, name: area.name },
+    }));
+    setStage("form");
+  }
+
+  function selectArea(area: MasterRecord) {
+    if (draft.area?.id === area.id) {
+      setStage("form");
+      return;
+    }
+    const hasCustomOrSaved = draft.lines.some(
+      line => line.priceSource === "manual" || line.priceSource === "saved",
+    );
+    if (!draft.lines.length || !hasCustomOrSaved) {
+      applySelectedArea(area, false);
+      return;
+    }
+    const title = "Update line prices?";
+    const message = `Apply ${area.name} selling prices to products already on this dispatch, or keep their current prices?`;
+    if (process.env.EXPO_OS === "web" && typeof window !== "undefined") {
+      applySelectedArea(area, window.confirm(`${title}\n${message}\n\nPress OK to apply area prices, or Cancel to keep current prices.`));
+      return;
+    }
+    Alert.alert(title, message, [
+      { text: "Keep current", style: "cancel", onPress: () => {
+        pendingAreaRefresh.current = null;
+        setDraft(previous => ({ ...previous, area: { id: area.id, name: area.name } }));
+        setStage("form");
+      } },
+      { text: "Apply area prices", onPress: () => applySelectedArea(area, true) },
+    ]);
+  }
+
   function addProduct(product: Product) {
-    const line = createDispatchLine(product);
+    const areaPrice = activeAreaPrices?.get(product.id);
+    const line = createDispatchLine(product, areaPrice);
     setDraft(previous =>
       previous.lines.some(item => item.productId === line.productId)
         ? previous
@@ -224,6 +351,25 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
     );
   }
 
+  if (stage === "area") {
+    return (
+      <>
+        <Stack.Screen options={{ title: "Select selling area" }} />
+        <CatalogPicker
+          key="areas"
+          api={areasApi}
+          singular="area"
+          plural="areas"
+          selectedIds={draft.area ? [draft.area.id] : []}
+          onSelect={selectArea}
+          onClose={() => setStage("form")}
+          onCreate={() => router.push("/sales/areas/new")}
+          closeLabel="Back to dispatch"
+        />
+      </>
+    );
+  }
+
   if (stage === "products") {
     return (
       <>
@@ -234,9 +380,12 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
           singular="product"
           plural="products"
           selectedIds={draft.lines.map(line => line.productId)}
-          details={product =>
-            `${formatMoney(product.defaultSalePriceMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""}`
-          }
+          details={product => {
+            const areaPrice = activeAreaPrices?.get(product.id);
+            const effectiveMinor = areaPrice ?? product.defaultSalePriceMinor;
+            const source = areaPrice !== undefined ? "Area price" : draft.area ? (areaPriceLoading ? "Loading area price…" : "Default") : "Default";
+            return `${formatMoney(effectiveMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""} · ${source}`;
+          }}
           multiple
           onSelect={addProduct}
           onClose={() => setStage("form")}
@@ -259,7 +408,7 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
           <DocumentHero
             eyebrow="Dispatch created"
             title={saved.dispatchNumber}
-            subtitle={saved.driverName}
+            subtitle={saved.areaName ? `${saved.driverName} · ${saved.areaName}` : saved.driverName}
             statusLabel="Dispatched"
             metricLabel="Gross dispatch value"
             metricValue={formatMoney(saved.grossTotalMinor ?? 0)}
@@ -278,26 +427,26 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
             {saved.items.map((item, index) => (
               <View
                 key={item.productId}
-                className={`flex-row items-center justify-between gap-3 px-4 py-3 ${
+                className={`flex-row items-center justify-between gap-4 px-4 py-4 ${
                   index < saved.items.length - 1 ? "border-b border-line dark:border-line-dark" : ""
                 }`}
               >
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className="text-sm font-semibold text-ink dark:text-ink-dark">
+                <View className="min-w-0 flex-1 gap-1">
+                  <Text className="text-body font-semibold text-ink dark:text-ink-dark">
                     {item.productName}
                   </Text>
-                  <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                  <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                     {item.dispatchedQuantity} {item.unit ?? "units"} × {formatMoney(item.saleUnitPriceMinor)}
                   </Text>
                 </View>
-                <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                   {formatMoney(item.grossAmountMinor ?? 0)}
                 </Text>
               </View>
             ))}
           </View>
 
-          <View className="gap-3">
+          <View className="gap-4">
             <ActionButton
               label="Open dispatch & settle returns"
               onPress={() => {
@@ -329,14 +478,14 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
         <Stack.Screen options={{ title: isEdit ? "Review invoice edits" : "Review dispatch" }} />
         <ScrollView
           className="flex-1"
-          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4"
+          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
         >
           <DocumentHero
             eyebrow={isEdit ? `Edit ${initialSale.dispatchNumber}` : "Review dispatch"}
             title={draft.driver?.name ?? "Driver"}
-            subtitle={formatBusinessDate(draft.businessDate)}
+            subtitle={draft.area ? `${draft.area.name} · ${formatBusinessDate(draft.businessDate)}` : formatBusinessDate(draft.businessDate)}
             statusLabel={isFinalizedEdit ? "Finalized" : "Dispatched"}
             metricLabel={isFinalizedEdit ? "Updated net sales" : "Gross dispatch value"}
             metricValue={activeTotalMinor !== undefined ? formatMoney(activeTotalMinor) : undefined}
@@ -357,24 +506,24 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
               return (
                 <View
                   key={line.productId}
-                  className={`flex-row items-start justify-between gap-3 px-4 py-3 ${
+                  className={`flex-row items-start justify-between gap-4 px-4 py-4 ${
                     index < draft.lines.length - 1 ? "border-b border-line dark:border-line-dark" : ""
                   }`}
                 >
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <Text className="text-sm font-semibold text-ink dark:text-ink-dark">
+                  <View className="min-w-0 flex-1 gap-1">
+                    <Text className="text-body font-semibold text-ink dark:text-ink-dark">
                       {line.productName}
                     </Text>
-                    <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                    <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                       Dispatched {line.dispatchedQuantity} {line.unit ?? "units"} × ₹{line.saleUnitPrice}
                     </Text>
                     {settledPreview ? (
-                      <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                      <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                         Returned {settledPreview.returnedQuantity} · Sold {settledPreview.soldQuantity}
                       </Text>
                     ) : null}
                   </View>
-                  <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                  <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                     {settledPreview
                       ? formatMoney(settledPreview.netSalesAmountMinor)
                       : dispatchPreview
@@ -411,16 +560,16 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
 
           {draft.reason.trim() ? (
             <FormSection title="Edit reason">
-              <Text className="text-sm leading-5 text-ink dark:text-ink-dark">{draft.reason.trim()}</Text>
+              <Text className="text-body text-ink dark:text-ink-dark">{draft.reason.trim()}</Text>
             </FormSection>
           ) : null}
 
           {saveError ? (
             <View
-              className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+              className="rounded-2xl border border-danger bg-dangersoft px-4 py-4 dark:border-danger-dark dark:bg-dangersoft-dark"
               style={{ borderCurve: "continuous" }}
             >
-              <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
+              <Text accessibilityRole="alert" className="text-body text-danger dark:text-danger-dark">
                 {saveError}
               </Text>
             </View>
@@ -456,7 +605,7 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
       />
       <ScrollView
         className="flex-1"
-        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -471,38 +620,90 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
           />
 
           <View className="gap-2">
-            <Text className="text-sm font-semibold text-ink dark:text-ink-dark">Delivery driver</Text>
+            <Text className="text-body font-semibold text-ink dark:text-ink-dark">Delivery driver</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={draft.driver ? `Driver ${draft.driver.name}. Change driver` : "Choose delivery driver"}
               onPress={() => setStage("driver")}
               testID="choose-driver"
-              className="min-h-12 flex-row items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3 active:opacity-80 dark:border-line-dark dark:bg-surface-dark"
+              className="min-h-14 flex-row items-center justify-between gap-4 rounded-xl border border-line bg-canvas px-4 py-2 active:opacity-80 dark:border-line-dark dark:bg-canvas-dark"
               style={{ borderCurve: "continuous" }}
             >
               <Text
-                className={`flex-1 text-base ${
+                className={`flex-1 text-body ${
                   draft.driver ? "font-semibold text-ink dark:text-ink-dark" : "text-muted dark:text-muted-dark"
                 }`}
               >
                 {draft.driver?.name ?? "Select a delivery driver"}
               </Text>
-              <Text className="text-xs font-semibold text-accent dark:text-accent-dark">
+              <Text className="text-meta font-semibold text-accent dark:text-accent-dark">
                 {draft.driver ? "Change" : "Choose"}
               </Text>
             </Pressable>
             {showErrors && validation.driver ? (
-              <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+              <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
                 {validation.driver}
+              </Text>
+            ) : null}
+          </View>
+
+          <View className="gap-2">
+            <Text className="text-body font-semibold text-ink dark:text-ink-dark">Selling area</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={draft.area ? `Area ${draft.area.name}. Change area` : "Choose selling area"}
+              onPress={() => setStage("area")}
+              testID="choose-area"
+              className="min-h-14 flex-row items-center justify-between gap-4 rounded-xl border border-line bg-canvas px-4 py-2 active:opacity-80 dark:border-line-dark dark:bg-canvas-dark"
+              style={{ borderCurve: "continuous" }}
+            >
+              <Text
+                className={`flex-1 text-body ${
+                  draft.area ? "font-semibold text-ink dark:text-ink-dark" : "text-muted dark:text-muted-dark"
+                }`}
+              >
+                {draft.area?.name ?? "Select a selling area"}
+              </Text>
+              <Text className="text-meta font-semibold text-accent dark:text-accent-dark">
+                {draft.area ? "Change" : "Choose"}
+              </Text>
+            </Pressable>
+            {showErrors && validation.area ? (
+              <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
+                {validation.area}
+              </Text>
+            ) : null}
+            {areaPriceLoading ? (
+              <Text className="text-meta text-muted dark:text-muted-dark">
+                Loading {draft.area?.name} selling prices…
+              </Text>
+            ) : null}
+            {areaPriceError ? (
+              <View className="flex-row items-center justify-between gap-2 rounded-xl border border-danger bg-dangersoft px-4 py-2 dark:border-danger-dark dark:bg-dangersoft-dark">
+                <Text accessibilityRole="alert" className="flex-1 text-meta text-danger dark:text-danger-dark">
+                  Could not load area prices. Using default sale prices.
+                </Text>
+                <ActionButton
+                  label="Retry"
+                  compact
+                  secondary
+                  onPress={() => setAreaPriceReload(value => value + 1)}
+                />
+              </View>
+            ) : draft.area && activeAreaPrices ? (
+              <Text className="text-meta text-muted dark:text-muted-dark">
+                {activeAreaPrices.size > 0
+                  ? `${activeAreaPrices.size} custom ${activeAreaPrices.size === 1 ? "price" : "prices"} loaded for ${draft.area.name}. Other products use default sale prices.`
+                  : `No custom prices set for ${draft.area.name} yet. Products use default sale prices.`}
               </Text>
             ) : null}
           </View>
         </FormSection>
 
-        <View className="gap-3">
-          <View className="flex-row items-center justify-between gap-3 px-1">
+        <View className="gap-4">
+          <View className="flex-row items-center justify-between gap-4 px-1">
             <Text
-              className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+              className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
               accessibilityRole="header"
             >
               Products ({draft.lines.length})
@@ -532,14 +733,14 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
               className="rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
               style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
             >
-              <Text className="text-sm leading-5 text-muted dark:text-muted-dark">
+              <Text className="text-body text-muted dark:text-muted-dark">
                 Add the bread and other catalog items loaded onto this driver&apos;s vehicle.
               </Text>
             </View>
           ) : null}
 
           {showErrors && validation.products ? (
-            <Text accessibilityRole="alert" className="px-1 text-xs font-medium text-danger dark:text-danger-dark">
+            <Text accessibilityRole="alert" className="px-1 text-meta font-medium text-danger dark:text-danger-dark">
               {validation.products}
             </Text>
           ) : null}
@@ -551,16 +752,16 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
             return (
               <View
                 key={line.productId}
-                className="gap-3 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
+                className="gap-4 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
                 style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
               >
-                <View className="flex-row items-start justify-between gap-3">
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <Text className="text-base font-bold text-ink dark:text-ink-dark">
+                <View className="flex-row items-start justify-between gap-4">
+                  <View className="min-w-0 flex-1 gap-1">
+                    <Text className="text-body font-bold text-ink dark:text-ink-dark">
                       {line.productName}
                     </Text>
-                    <Text className="text-xs text-muted dark:text-muted-dark">
-                      Unit: {line.unit ?? "units"}
+                    <Text className="text-meta text-muted dark:text-muted-dark">
+                      Unit: {line.unit ?? "units"} · {priceSourceLabel(line.priceSource)}
                     </Text>
                   </View>
                   <ActionButton
@@ -573,7 +774,7 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                   />
                 </View>
 
-                <View className="flex-row gap-3">
+                <View className="flex-row gap-4">
                   <View className="flex-1">
                     <FormField
                       label="Dispatched qty"
@@ -589,7 +790,9 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                     <FormField
                       label="Sale price (₹)"
                       value={line.saleUnitPrice}
-                      onChangeText={saleUnitPrice => updateLine(line.productId, { saleUnitPrice })}
+                      onChangeText={saleUnitPrice =>
+                        updateLine(line.productId, { saleUnitPrice, priceSource: "manual" })
+                      }
                       placeholder="0.00"
                       keyboardType="decimal-pad"
                       error={lineErrors?.saleUnitPrice}
@@ -611,15 +814,15 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                   />
                 ) : null}
 
-                <View className="flex-row items-center justify-between gap-3 border-t border-line pt-3 dark:border-line-dark">
-                  <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                <View className="flex-row items-center justify-between gap-4 border-t border-line pt-4 dark:border-line-dark">
+                  <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                     {settledPreview
                       ? `Sold ${settledPreview.soldQuantity} ${line.unit ?? "units"} · Return ${formatMoney(settledPreview.returnAmountMinor)}`
                       : dispatchPreview
                         ? "Gross dispatch value"
                         : "Enter quantity & price"}
                   </Text>
-                  <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                  <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                     {settledPreview
                       ? formatMoney(settledPreview.netSalesAmountMinor)
                       : dispatchPreview
@@ -684,16 +887,16 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
         ) : null}
 
         {showErrors && totalsError ? (
-          <Text accessibilityRole="alert" className="px-1 text-xs font-medium text-danger dark:text-danger-dark">
+          <Text accessibilityRole="alert" className="px-1 text-meta font-medium text-danger dark:text-danger-dark">
             {totalsError}
           </Text>
         ) : null}
         {saveError ? (
           <View
-            className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+            className="rounded-2xl border border-danger bg-dangersoft px-4 py-4 dark:border-danger-dark dark:bg-dangersoft-dark"
             style={{ borderCurve: "continuous" }}
           >
-            <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
+            <Text accessibilityRole="alert" className="text-body text-danger dark:text-danger-dark">
               {saveError}
             </Text>
           </View>
@@ -702,17 +905,17 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
 
       <BottomActionBar>
         {activeTotalMinor !== undefined ? (
-          <View className="flex-row items-center justify-between gap-3 px-1 pb-1">
-            <Text className="text-xs font-medium text-muted dark:text-muted-dark" style={tabularNums}>
+          <View className="flex-row items-center justify-between gap-4 px-1 pb-1">
+            <Text className="text-meta font-medium text-muted dark:text-muted-dark" style={tabularNums}>
               {draft.driver?.name ?? "No driver"} · {draft.lines.length}{" "}
               {draft.lines.length === 1 ? "item" : "items"}
             </Text>
-            <Text className="text-lg font-bold tracking-tight text-accent dark:text-accent-dark" style={tabularNums}>
+            <Text className="text-heading font-bold tracking-tight text-accent dark:text-accent-dark" style={tabularNums}>
               {formatMoney(activeTotalMinor)}
             </Text>
           </View>
         ) : null}
-        <View className="flex-row gap-3">
+        <View className="flex-row gap-4">
           <ActionButton
             label="Review"
             secondary

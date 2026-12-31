@@ -341,3 +341,70 @@ test("legacy invoice payload without optional line LESS or damageTreatment still
   assert.ok(html.includes("Reported only"));
   assert.ok(!html.includes("Payment receipts (separate records)"));
 });
+
+test("crate purchase lines render package columns on A4 and piece breakdowns on A5 and slips", () => {
+  const crateInvoice = {
+    ...sampleInvoice,
+    suppliers: [
+      {
+        ...sampleInvoice.suppliers[0],
+        items: [
+          {
+            ...sampleInvoice.suppliers[0].items[0],
+            productName: "Perfect Atta Bread - 450g",
+            unit: "crate",
+            piecesPerCrate: 12,
+            crateCount: 2,
+            loosePieces: 4,
+            quantity: "28",
+            damagedQuantity: "3",
+            unitPriceMinor: 2000,
+            less: { type: "none", percentage: null, amountMinor: null },
+            grossAmountMinor: 56000,
+            discountAmountMinor: 0,
+            totalAmountMinor: 56000,
+            damageCreditMinor: 0,
+          },
+        ],
+      },
+    ],
+  };
+
+  assert.equal(
+    formatDamageDetail(crateInvoice.suppliers[0].items[0], "INR", formatMoney),
+    "3 pcs dmg · Reported only",
+  );
+
+  const a4 = getPaperSize("a4");
+  const a4Html = buildPurchaseInvoiceHtml(crateInvoice, defaultPrintSettings, a4, {
+    formatMoney,
+    formatBusinessDate,
+    pageHeightMm: a4.heightMm,
+  });
+  assert.ok(a4Html.includes(">Pkgs<"));
+  assert.ok(a4Html.includes(">Pcs/Pkg<"));
+  assert.ok(a4Html.includes(">Qty (Pcs)<"));
+  assert.ok(a4Html.includes(">Rate/Unit<"));
+  assert.ok(a4Html.includes("2C + 4 pcs"));
+  assert.ok(a4Html.includes("28 pcs"));
+  assert.ok(a4Html.includes("3 pcs dmg"));
+
+  const a5 = getPaperSize("a5");
+  const a5Html = buildPurchaseInvoiceHtml(crateInvoice, defaultPrintSettings, a5, {
+    formatMoney,
+    formatBusinessDate,
+    pageHeightMm: a5.heightMm,
+  });
+  assert.ok(!a5Html.includes(">Pkgs<"));
+  assert.ok(a5Html.includes("28 pcs (2 crates × 12 + 4 pcs)"));
+  assert.ok(a5Html.includes("3 pcs dmg"));
+
+  const slip = getPaperSize("thermal58");
+  const slipHtml = buildPurchaseInvoiceHtml(crateInvoice, defaultPrintSettings, slip, {
+    formatMoney,
+    formatBusinessDate,
+    pageHeightMm: 180,
+  });
+  assert.ok(slipHtml.includes("28 pcs (2 crates × 12 + 4 pcs) × ₹20.00"));
+  assert.ok(slipHtml.includes("3 pcs dmg"));
+});

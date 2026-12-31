@@ -1,6 +1,6 @@
 # MongoDB database schema
 
-The database uses eleven collections. An invoice, payment or dispatch is an independent document with its own business date and reference. Product and driver records are stored separately and reused across transactions.
+The database uses thirteen collections. An invoice, payment or dispatch is an independent document with its own business date and reference. Product, area and driver records are stored separately and reused across transactions.
 
 ## Collections and relationships
 
@@ -10,6 +10,9 @@ erDiagram
     SUPPLIERS ||--o{ PURCHASES : supplies
     SUPPLIERS ||--o{ PAYMENTS : receives
     PURCHASES }o--o{ PAYMENTS : "invoice allocations"
+    AREAS ||--o{ AREA_PRODUCTS : prices
+    PRODUCTS ||--o{ AREA_PRODUCTS : "area selling price"
+    AREAS ||--o{ DRIVER_SALES : "area snapshot"
     PRODUCTS ||--o{ DRIVER_SALES : "product snapshots"
     DRIVERS ||--o{ DRIVER_SALES : delivers
     PURCHASES ||--o{ AUDIT_LOGS : corrections
@@ -38,7 +41,7 @@ Each transaction number and idempotency key is unique within its collection. Ide
 
 | Field | Purpose |
 | --- | --- |
-| `name`, `unit` | Product name and optional unit of measure |
+| `name`, `unit`, `piecesPerCrate` | Product name, optional unit of measure, and positive integer pieces per crate (required when `unit` is `"crate"`, null otherwise) |
 | `currency` | Currency used for default prices |
 | `defaultPurchasePriceMinor`, `defaultSalePriceMinor` | Default unit prices |
 | `defaultLess` | Optional reusable discount configuration |
@@ -47,13 +50,17 @@ Each transaction number and idempotency key is unique within its collection. Ide
 
 The discount object supports the explicit types `none`, `percentage`, `perUnit` and `fixedLine`. A percentage uses the `percentage` Decimal128 field. Fixed discounts use `amountMinor`. The default may be unspecified until the user chooses a discount policy.
 
-### `suppliers` and `drivers`
+### `suppliers`, `areas` and `drivers`
 
-Both contain a stable ObjectId, `name`, `active`, `createdAt` and `updatedAt`. Historical purchase or sale documents store the corresponding name at the time of the transaction.
+All three contain a stable ObjectId, `name`, `active`, `createdAt` and `updatedAt`. Historical purchase or sale documents store the corresponding name at the time of the transaction.
 
 ### `supplierProducts`
 
 Each unique supplier/product pair stores its own purchase unit price, explicit LESS configuration, active status and timestamps. A product can have separate terms with multiple suppliers. Active purchase selection requires both the assignment and its referenced supplier and product to be active.
+
+### `areaProducts`
+
+Each unique area/product pair stores its own selling unit price (`salePriceMinor`), active status and timestamps, overriding `products.defaultSalePriceMinor` for future dispatches in that area. Active area price selection requires both the assignment and its referenced area and product to be active. Products without an active area override fall back to `products.defaultSalePriceMinor`.
 
 ### `supplierCreditBalances` and `purchaseCredits`
 
@@ -72,7 +79,7 @@ The first collection holds each supplier's available credit balance in paise. Th
 | `grossTotalMinor`, `damageTotalMinor`, `discountTotalMinor`, `netTotalMinor` | Recorded invoice totals |
 | `status` | `draft`, `finalized` or `cancelled` |
 
-Each item keeps its `supplierId` for grouped invoices, `productId`, `productName`, optional `unit`, `unitPriceMinor`, `quantity`, `damagedQuantity`, `less` and `damageTreatment`, as well as the recorded line amounts `grossAmountMinor`, `damageDeductionMinor`, `discountAmountMinor` and `totalAmountMinor`.
+Each item keeps its `supplierId` for grouped invoices, `productId`, `productName`, optional `unit`, nullable crate snapshots (`piecesPerCrate`, `crateCount`, `loosePieces`), `unitPriceMinor` (per piece when `piecesPerCrate` is set), `quantity` (total pieces for crate lines), `damagedQuantity` (always in pieces for crate lines), `less` and `damageTreatment`, as well as the recorded line amounts `grossAmountMinor`, `damageDeductionMinor`, `discountAmountMinor` and `totalAmountMinor`. When crate fields are present, `quantity` must equal `crateCount × piecesPerCrate + loosePieces`.
 
 Damage cannot exceed the purchased quantity. Finalized purchases require confirmed discount and damage terms, at least one product line, and the corresponding invoice and line totals. Uncalculated draft amounts may be null.
 
@@ -84,7 +91,7 @@ An allocation has a `purchaseId` and `amountMinor`. The model rejects duplicate 
 
 ## `driverSales`
 
-The dispatch document contains `businessDate`, unique `dispatchNumber`, unique `idempotencyKey`, `driverId`, `driverName`, `currency`, `items`, and the recorded totals `grossTotalMinor`, `returnTotalMinor` and `netSalesTotalMinor`.
+The dispatch document contains `businessDate`, unique `dispatchNumber`, unique `idempotencyKey`, `driverId`, `driverName`, nullable `areaId` and `areaName` snapshots (required for new dispatches; nullable for legacy records), `currency`, `items`, and the recorded totals `grossTotalMinor`, `returnTotalMinor` and `netSalesTotalMinor`.
 
 Each item contains the product ID, name and unit snapshots, `saleUnitPriceMinor`, `dispatchedQuantity`, `returnedQuantity`, `soldQuantity`, `grossAmountMinor`, `returnAmountMinor` and `netSalesAmountMinor`.
 
@@ -99,10 +106,11 @@ Its status is `draft`, `dispatched`, `finalized` or `cancelled`. A missing retur
 
 | Collection | Indexes besides `_id` |
 | --- | --- |
-| `products`, `suppliers`, `drivers` | Active status and name |
+| `products`, `suppliers`, `areas`, `drivers` | Active status and name |
+| `areaProducts` | Unique area and product pair, product and active status |
 | `purchases` | Unique invoice number, unique idempotency key, business date and status, supplier and date, product and date |
 | `payments` | Unique receipt number, unique idempotency key, business date and status, allocated purchase ID |
-| `driverSales` | Unique dispatch number, unique idempotency key, business date and status, driver and date, product and date |
+| `driverSales` | Unique dispatch number, unique idempotency key, business date and status, driver and date, area and date, product and date |
 | `counters` | None required beyond the sequence key |
 | `auditLogs` | Entity type, entity ID and descending timestamp |
 

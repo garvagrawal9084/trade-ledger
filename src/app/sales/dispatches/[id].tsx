@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
+import { AmbientBackdrop } from "@/components/ui/ambient-backdrop";
 import { DocumentHero } from "@/components/ui/document-hero";
 import { FormField } from "@/components/ui/form-field";
 import { FormSection } from "@/components/ui/form-section";
@@ -207,14 +208,15 @@ export default function DriverDispatchDetailScreen() {
   const cancellationEntry = sale.auditLogs.find(entry => entry.action === "cancelled");
 
   return (
-    <>
+    <View className="flex-1 bg-canvas dark:bg-canvas-dark">
+      <AmbientBackdrop />
       <Stack.Screen options={{ title: sale.dispatchNumber }} />
       <ScrollView
-        className="flex-1 bg-canvas dark:bg-canvas-dark"
+        className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
-        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4 sm:px-6"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 16 }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />
@@ -222,10 +224,10 @@ export default function DriverDispatchDetailScreen() {
       >
         {error ? (
           <View
-            className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+            className="rounded-2xl border border-danger bg-dangersoft px-4 py-4 dark:border-danger-dark dark:bg-dangersoft-dark"
             style={{ borderCurve: "continuous" }}
           >
-            <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
+            <Text accessibilityRole="alert" className="text-body text-danger dark:text-danger-dark">
               {error}
             </Text>
           </View>
@@ -234,7 +236,7 @@ export default function DriverDispatchDetailScreen() {
         <DocumentHero
           eyebrow={isFinalized ? "Driver final invoice" : "Driver dispatch"}
           title={sale.dispatchNumber}
-          subtitle={sale.driverName}
+          subtitle={sale.areaName ? `${sale.driverName} · ${sale.areaName}` : sale.driverName}
           statusLabel={isCancelled ? "Cancelled" : isFinalized ? "Finalized" : "Pending returns"}
           metricLabel={
             isCancelled
@@ -270,24 +272,24 @@ export default function DriverDispatchDetailScreen() {
             className="gap-2 rounded-2xl border border-danger bg-dangersoft p-4 dark:border-danger-dark dark:bg-dangersoft-dark"
             style={{ borderCurve: "continuous" }}
           >
-            <Text className="text-xs font-semibold uppercase tracking-widest text-danger dark:text-danger-dark">
+            <Text className="text-meta font-semibold uppercase tracking-widest text-danger dark:text-danger-dark">
               Invoice cancelled
             </Text>
-            <Text className="text-sm font-semibold text-danger dark:text-danger-dark">
+            <Text className="text-body font-semibold text-danger dark:text-danger-dark">
               {cancellationEntry.reason}
             </Text>
-            <Text className="text-xs text-danger dark:text-danger-dark" style={tabularNums}>
+            <Text className="text-meta text-danger dark:text-danger-dark" style={tabularNums}>
               {formatTimestamp(cancellationEntry.createdAt)} · Excluded from sales totals
             </Text>
           </View>
         ) : null}
 
         {isDispatched ? (
-          <View className="gap-3">
-            <View className="flex-row items-center justify-between gap-3 px-1">
+          <View className="gap-4">
+            <View className="flex-row items-center justify-between gap-4 px-1">
               <Text
                 accessibilityRole="header"
-                className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+                className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
               >
                 Record returns &amp; finalize
               </Text>
@@ -299,7 +301,7 @@ export default function DriverDispatchDetailScreen() {
                 testID="fill-zero-returns"
               />
             </View>
-            <Text className="px-1 text-xs leading-4 text-muted dark:text-muted-dark">
+            <Text className="px-1 text-meta text-muted dark:text-muted-dark">
               Enter unsold good bread returned for each product. Type 0 explicitly if everything was sold. Damaged returns will be added in Phase 2.
             </Text>
 
@@ -320,19 +322,19 @@ export default function DriverDispatchDetailScreen() {
               return (
                 <View
                   key={item.productId}
-                  className="gap-3 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
+                  className="gap-4 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
                   style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
                 >
-                  <View className="flex-row items-start justify-between gap-3">
-                    <View className="min-w-0 flex-1 gap-0.5">
-                      <Text className="text-base font-bold text-ink dark:text-ink-dark">
+                  <View className="flex-row items-start justify-between gap-4">
+                    <View className="min-w-0 flex-1 gap-1">
+                      <Text className="text-body font-bold text-ink dark:text-ink-dark">
                         {item.productName}
                       </Text>
-                      <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                      <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                         Dispatched {item.dispatchedQuantity} {item.unit ?? "units"} × {formatMoney(item.saleUnitPriceMinor)}
                       </Text>
                     </View>
-                    <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                    <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                       {formatMoney(item.grossAmountMinor ?? 0)}
                     </Text>
                   </View>
@@ -351,11 +353,11 @@ export default function DriverDispatchDetailScreen() {
                   />
 
                   {preview ? (
-                    <View className="flex-row items-center justify-between gap-3 border-t border-line pt-3 dark:border-line-dark">
-                      <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                    <View className="flex-row items-center justify-between gap-4 border-t border-line pt-4 dark:border-line-dark">
+                      <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                         Sold {preview.soldQuantity} {item.unit ?? "units"} · Return −{formatMoney(preview.returnAmountMinor)}
                       </Text>
-                      <Text className="text-sm font-bold text-accent dark:text-accent-dark" style={tabularNums}>
+                      <Text className="text-body font-bold text-accent dark:text-accent-dark" style={tabularNums}>
                         {formatMoney(preview.netSalesAmountMinor)}
                       </Text>
                     </View>
@@ -382,10 +384,10 @@ export default function DriverDispatchDetailScreen() {
 
             {settleError ? (
               <View
-                className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+                className="rounded-2xl border border-danger bg-dangersoft px-4 py-4 dark:border-danger-dark dark:bg-dangersoft-dark"
                 style={{ borderCurve: "continuous" }}
               >
-                <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
+                <Text accessibilityRole="alert" className="text-body text-danger dark:text-danger-dark">
                   {settleError}
                 </Text>
               </View>
@@ -401,10 +403,10 @@ export default function DriverDispatchDetailScreen() {
             />
           </View>
         ) : (
-          <View className="gap-3">
+          <View className="gap-4">
             <Text
               accessibilityRole="header"
-              className="px-1 text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+              className="px-1 text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
             >
               Invoice items
             </Text>
@@ -416,27 +418,27 @@ export default function DriverDispatchDetailScreen() {
               {sale.items.map((item, index) => (
                 <View
                   key={item.productId}
-                  className={`flex-row items-start justify-between gap-3 px-4 py-3 ${
+                  className={`flex-row items-start justify-between gap-4 px-4 py-4 ${
                     index < sale.items.length - 1 ? "border-b border-line dark:border-line-dark" : ""
                   }`}
                 >
                   <View className="min-w-0 flex-1 gap-1">
-                    <Text className="text-sm font-semibold text-ink dark:text-ink-dark">
+                    <Text className="text-body font-semibold text-ink dark:text-ink-dark">
                       {item.productName}
                     </Text>
-                    <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                    <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                       Sent {item.dispatchedQuantity} · Ret {item.returnedQuantity ?? "—"} · Sold {item.soldQuantity ?? "—"} {item.unit ?? "units"}
                     </Text>
-                    <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                    <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                       {formatMoney(item.saleUnitPriceMinor)} / {item.unit ?? "unit"}
                     </Text>
                   </View>
-                  <View className="items-end gap-0.5">
-                    <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                  <View className="items-end gap-1">
+                    <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                       {formatMoney((isFinalized ? item.netSalesAmountMinor : item.grossAmountMinor) ?? 0)}
                     </Text>
                     {item.returnAmountMinor !== null && item.returnAmountMinor > 0 ? (
-                      <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                      <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                         Ret −{formatMoney(item.returnAmountMinor)}
                       </Text>
                     ) : null}
@@ -470,7 +472,7 @@ export default function DriverDispatchDetailScreen() {
               <View
                 key={entry.id}
                 className={`gap-1 ${
-                  index < sale.auditLogs.length - 1 ? "border-b border-line pb-3 dark:border-line-dark" : ""
+                  index < sale.auditLogs.length - 1 ? "border-b border-line pb-4 dark:border-line-dark" : ""
                 }`}
               >
                 <View className="flex-row items-center justify-between gap-2">
@@ -478,12 +480,12 @@ export default function DriverDispatchDetailScreen() {
                     label={entry.action === "cancelled" ? "Cancelled" : "Edited"}
                     tone={entry.action === "cancelled" ? "danger" : "cobalt"}
                   />
-                  <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                  <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                     {formatTimestamp(entry.createdAt)}
                   </Text>
                 </View>
-                <Text className="text-sm text-ink dark:text-ink-dark">{entry.reason}</Text>
-                <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                <Text className="text-body text-ink dark:text-ink-dark">{entry.reason}</Text>
+                <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                   Replaced revision v{entry.previousVersion + 1}
                 </Text>
               </View>
@@ -491,14 +493,14 @@ export default function DriverDispatchDetailScreen() {
           </FormSection>
         ) : null}
 
-        <Text className="text-center text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+        <Text className="text-center text-meta text-muted dark:text-muted-dark" style={tabularNums}>
           Created {formatTimestamp(sale.createdAt)}
         </Text>
 
         {!isCancelled ? (
           showCancelForm ? (
             <FormSection title="Cancel this invoice">
-              <Text className="text-sm leading-5 text-muted dark:text-muted-dark">
+              <Text className="text-body text-muted dark:text-muted-dark">
                 Cancelling keeps this record in history for auditing and excludes it from sales totals.
               </Text>
               <FormField
@@ -510,7 +512,7 @@ export default function DriverDispatchDetailScreen() {
                 multiline
                 error={cancelError ?? undefined}
               />
-              <View className="flex-row gap-3">
+              <View className="flex-row gap-4">
                 <ActionButton
                   label="Keep invoice"
                   secondary
@@ -541,6 +543,6 @@ export default function DriverDispatchDetailScreen() {
           )
         ) : null}
       </ScrollView>
-    </>
+    </View>
   );
 }

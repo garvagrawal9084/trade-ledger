@@ -57,8 +57,28 @@ export function formatLessDetail(
   return "—";
 }
 
+function formatLineQuantity(line: Pick<PurchaseLineDetail, "quantity" | "unit" | "piecesPerCrate" | "crateCount" | "loosePieces">) {
+  if (line.piecesPerCrate != null && line.crateCount != null) {
+    const loose = line.loosePieces ?? 0;
+    const crateLabel = line.crateCount === 1 ? "crate" : "crates";
+    if (line.crateCount === 0) return `${line.quantity} pcs (loose)`;
+    if (loose > 0) return `${line.quantity} pcs (${line.crateCount} ${crateLabel} × ${line.piecesPerCrate} + ${loose} pcs)`;
+    return `${line.quantity} pcs (${line.crateCount} ${crateLabel} × ${line.piecesPerCrate})`;
+  }
+  if (line.piecesPerCrate != null) {
+    return `${line.quantity} pcs (${line.piecesPerCrate} pcs/crate)`;
+  }
+  return `${line.quantity} ${line.unit ?? "units"}`;
+}
+
+function formatPackageCount(line: Pick<PurchaseLineDetail, "piecesPerCrate" | "crateCount" | "loosePieces">) {
+  if (line.piecesPerCrate == null || line.crateCount == null) return "—";
+  const loose = line.loosePieces ?? 0;
+  return loose > 0 ? `${line.crateCount}C + ${loose} pcs` : `${line.crateCount}C`;
+}
+
 export function formatDamageDetail(
-  line: Pick<PurchaseLineDetail, "damagedQuantity" | "damageCreditMinor" | "damageTreatment" | "unit">,
+  line: Pick<PurchaseLineDetail, "damagedQuantity" | "damageCreditMinor" | "damageTreatment" | "unit" | "piecesPerCrate">,
   currency: string,
   formatMoney: InvoiceFormatters["formatMoney"],
 ) {
@@ -68,7 +88,8 @@ export function formatDamageDetail(
 
   const parts: string[] = [];
   if (damaged) {
-    parts.push(`${line.damagedQuantity} ${line.unit ?? "units"} dmg`);
+    const unitLabel = line.piecesPerCrate != null ? "pcs" : (line.unit ?? "units");
+    parts.push(`${line.damagedQuantity} ${unitLabel} dmg`);
   }
   if (credited) {
     parts.push(`Credit +${formatMoney(line.damageCreditMinor, currency)}`);
@@ -235,7 +256,7 @@ function buildSlipHtml(
                 <span class="item-name">${escapeHtml(line.productName)}</span>
                 <span class="item-total num">${escapeHtml(lineTotal)}</span>
               </div>
-              <div class="item-sub num">${escapeHtml(line.quantity)} ${escapeHtml(line.unit ?? "units")} × ${escapeHtml(formatMoney(line.unitPriceMinor, currency))}</div>
+              <div class="item-sub num">${escapeHtml(formatLineQuantity(line))} × ${escapeHtml(formatMoney(line.unitPriceMinor, currency))}</div>
               ${notes.length ? `<div class="item-sub">${notes.map(note => escapeHtml(note)).join("<br />")}</div>` : ""}
             </div>
           `;
@@ -394,16 +415,34 @@ function buildSheetHtml(
       const refHtml = supplier.supplierInvoiceNumber && supplier.supplierInvoiceNumber !== invoice.supplierInvoiceNumber
         ? ` · Ref ${escapeHtml(supplier.supplierInvoiceNumber)}`
         : "";
+      const hasCrates = supplier.items.some(line => line.piecesPerCrate != null);
+      const showCrateColumns = hasCrates && !compact;
       const rowsHtml = supplier.items
         .map((line, index) => {
           const lessText = formatLessDetail(line.less, line.discountAmountMinor, currency, formatMoney);
           const damageText = formatDamageDetail(line, currency, formatMoney);
           const totalText = line.totalAmountMinor !== null ? formatMoney(line.totalAmountMinor, currency) : "—";
+          if (showCrateColumns) {
+            const qtyLabel = line.piecesPerCrate != null ? `${line.quantity} pcs` : `${line.quantity} ${line.unit ?? "units"}`;
+            return `
+            <tr>
+              <td class="col-index num">${index + 1}</td>
+              <td class="col-product">${escapeHtml(line.productName)}</td>
+              <td class="col-right num">${escapeHtml(formatPackageCount(line))}</td>
+              <td class="col-right num">${line.piecesPerCrate != null ? escapeHtml(String(line.piecesPerCrate)) : "—"}</td>
+              <td class="col-right num">${escapeHtml(qtyLabel)}</td>
+              <td class="col-right num">${escapeHtml(formatMoney(line.unitPriceMinor, currency))}</td>
+              <td class="col-right num">${escapeHtml(lessText)}</td>
+              <td class="col-damage">${escapeHtml(damageText)}</td>
+              <td class="col-right num strong">${escapeHtml(totalText)}</td>
+            </tr>
+          `;
+          }
           return `
             <tr>
               <td class="col-index num">${index + 1}</td>
               <td class="col-product">${escapeHtml(line.productName)}</td>
-              <td class="col-right num">${escapeHtml(line.quantity)} ${escapeHtml(line.unit ?? "units")}</td>
+              <td class="col-right num">${escapeHtml(formatLineQuantity(line))}</td>
               <td class="col-right num">${escapeHtml(formatMoney(line.unitPriceMinor, currency))}</td>
               <td class="col-right num">${escapeHtml(lessText)}</td>
               <td class="col-damage">${escapeHtml(damageText)}</td>
@@ -427,8 +466,7 @@ function buildSheetHtml(
               <tr>
                 <th class="col-index">#</th>
                 <th>Product</th>
-                <th class="col-right">Qty</th>
-                <th class="col-right">Unit price</th>
+                ${showCrateColumns ? `<th class="col-right">Pkgs</th><th class="col-right">Pcs/Pkg</th><th class="col-right">Qty (Pcs)</th><th class="col-right">Rate/Unit</th>` : `<th class="col-right">Qty</th><th class="col-right">Unit price</th>`}
                 <th class="col-right">LESS</th>
                 <th>Damage / credit</th>
                 <th class="col-right">Total</th>

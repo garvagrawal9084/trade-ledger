@@ -57,12 +57,12 @@ export default function PaymentHistoryScreen() {
     <View className="flex-1 bg-canvas dark:bg-canvas-dark">
       <FlatList
         className="flex-1"
-        contentContainerClassName="w-full max-w-2xl self-center gap-3 px-4 pb-6 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-4 px-4 pb-6 pt-4 sm:px-6"
         contentInsetAdjustmentBehavior="automatic"
         data={result?.data ?? []}
         keyExtractor={item => item.id}
         ListHeaderComponent={(
-          <View className="pb-1">
+          <View className="pb-2">
             <View
               className="flex-row gap-1 rounded-2xl bg-surface p-1 dark:bg-surface-dark"
               style={{ borderCurve: "continuous" }}
@@ -81,7 +81,7 @@ export default function PaymentHistoryScreen() {
                     style={active ? { borderCurve: "continuous", boxShadow: colors.shadows.pill } : { borderCurve: "continuous" }}
                   >
                     <Text
-                      className={`text-sm font-semibold ${
+                      className={`text-meta font-semibold ${
                         active ? "text-ink dark:text-ink-dark" : "text-muted dark:text-muted-dark"
                       }`}
                     >
@@ -99,26 +99,26 @@ export default function PaymentHistoryScreen() {
             <Link href={{ pathname: "/purchases/payments/[id]", params: { id: item.id } }} asChild>
               <Pressable
                 accessibilityRole="link"
-                className="gap-3 rounded-2xl border border-line bg-panel p-4 active:bg-surface dark:border-line-dark dark:bg-panel-dark dark:active:bg-surface-dark"
+                className="gap-4 rounded-2xl border border-line bg-panel p-4 active:bg-surface dark:border-line-dark dark:bg-panel-dark dark:active:bg-surface-dark"
                 style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
               >
-                <View className="flex-row items-center gap-3">
+                <View className="flex-row items-center gap-4">
                   <IconTile
                     icon={{ ios: cancelled ? "xmark.circle.fill" : "banknote.fill", android: cancelled ? "cancel" : "payments", web: cancelled ? "cancel" : "payments" }}
                     tone={cancelled ? "rose" : "amber"}
                     size="sm"
                   />
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <Text className="text-base font-bold text-ink dark:text-ink-dark" numberOfLines={1}>
+                  <View className="min-w-0 flex-1 gap-1">
+                    <Text className="text-body font-bold text-ink dark:text-ink-dark" numberOfLines={1}>
                       {item.receiptNumber}
                     </Text>
-                    <Text className="text-xs text-muted dark:text-muted-dark" numberOfLines={1}>
+                    <Text className="text-meta text-muted dark:text-muted-dark" numberOfLines={1}>
                       {item.supplierName ?? "Supplier"}
                     </Text>
                   </View>
                   <View className="items-end gap-1">
                     <Text
-                      className={`text-base font-bold tracking-tight ${
+                      className={`text-body font-bold tracking-tight ${
                         cancelled
                           ? "text-muted line-through dark:text-muted-dark"
                           : "text-accent dark:text-accent-dark"
@@ -135,8 +135,8 @@ export default function PaymentHistoryScreen() {
                   </View>
                 </View>
 
-                <View className="flex-row items-center justify-between gap-2 border-t border-line pt-3 dark:border-line-dark">
-                  <Text className="min-w-0 flex-1 text-xs text-muted dark:text-muted-dark" numberOfLines={1} style={tabularNums}>
+                <View className="flex-row items-center justify-between gap-2 border-t border-line pt-4 dark:border-line-dark">
+                  <Text className="min-w-0 flex-1 text-meta text-muted dark:text-muted-dark" numberOfLines={1} style={tabularNums}>
                     {formatBusinessDate(item.businessDate)}
                     {` · ${item.allocationCount} ${item.allocationCount === 1 ? "invoice" : "invoices"}`}
                     {item.reference ? ` · ${item.reference}` : ""}
@@ -175,9 +175,9 @@ export default function PaymentHistoryScreen() {
         }
         ListFooterComponent={
           result && result.totalPages > 1 ? (
-            <View className="flex-row items-center justify-between gap-3 pt-2">
+            <View className="flex-row items-center justify-between gap-4 pt-2">
               <ActionButton label="Previous" secondary compact disabled={page <= 1} onPress={() => setPage(value => value - 1)} />
-              <Text className="text-xs font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
+              <Text className="text-meta font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
                 Page {page} of {result.totalPages}
               </Text>
               <ActionButton label="Next" secondary compact disabled={page >= result.totalPages} onPress={() => setPage(value => value + 1)} />

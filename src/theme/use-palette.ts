@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { useColorScheme } from "react-native";
 import palette from "./palette.json";
-import { getThemeShadows } from "./tokens";
+import { getAmbientOrbs, getGlassTokens, getThemeShadows } from "./tokens";
 
 // Match the server's light palette during web hydration, then apply the device theme.
 const subscribe = () => () => {};
@@ -46,5 +46,7 @@ export function usePalette() {
     danger: palette.danger[mode],
     dangersoft: palette.dangersoft[mode],
     shadows: getThemeShadows(dark),
+    glass: getGlassTokens(dark),
+    ambient: getAmbientOrbs(dark),
   };
 }

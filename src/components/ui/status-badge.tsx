@@ -1,5 +1,6 @@
 import { Text, View } from "react-native";
 import { tabularNums } from "@/theme/tokens";
+import { usePalette } from "@/theme/use-palette";
 
 export type BadgeTone = "accent" | "cobalt" | "violet" | "warning" | "danger" | "neutral" | "hero";
 
@@ -41,14 +42,24 @@ const dotClasses: Record<BadgeTone, string> = {
 };
 
 export function StatusBadge({ label, tone = "neutral", dot, tabular }: Props) {
+  const colors = usePalette();
+
   return (
     <View
-      className={`flex-row items-center gap-1.5 self-start rounded-full px-2.5 py-1 ${containerClasses[tone]}`}
-      style={tone === "hero" ? { backgroundColor: "rgba(255, 255, 255, 0.22)" } : undefined}
+      className={`flex-row items-center gap-1 self-start rounded-full px-2 py-1 ${containerClasses[tone]}`}
+      style={
+        tone === "hero"
+          ? {
+              backgroundColor: colors.glass.heroChipFill,
+              borderColor: colors.glass.heroChipBorder,
+              borderWidth: 1,
+            }
+          : undefined
+      }
     >
       {dot ? <View className={`h-1.5 w-1.5 rounded-full ${dotClasses[tone]}`} /> : null}
       <Text
-        className={`text-xs font-bold ${textClasses[tone]}`}
+        className={`text-meta font-semibold ${textClasses[tone]}`}
         style={tabular ? tabularNums : undefined}
         numberOfLines={1}
       >

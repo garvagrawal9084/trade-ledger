@@ -1,3 +1,52 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+.glass-surface {
+  background-color: rgba(255, 255, 255, 0.94);
+}
+.dark .glass-surface {
+  background-color: rgba(19, 29, 49, 0.94);
+}
+.glass-bar {
+  background-color: rgba(255, 255, 255, 0.96);
+}
+.dark .glass-bar {
+  background-color: rgba(19, 29, 49, 0.96);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .glass-surface {
+    background-color: rgba(255, 255, 255, 0.78);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    backdrop-filter: blur(18px) saturate(145%);
+  }
+  .dark .glass-surface {
+    background-color: rgba(19, 29, 49, 0.76);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    backdrop-filter: blur(18px) saturate(145%);
+  }
+  .glass-bar {
+    background-color: rgba(255, 255, 255, 0.82);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    backdrop-filter: blur(20px) saturate(150%);
+  }
+  .dark .glass-bar {
+    background-color: rgba(19, 29, 49, 0.80);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    backdrop-filter: blur(20px) saturate(150%);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-surface,
+  .glass-bar {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background-color: #FFFFFF;
+  }
+  .dark .glass-surface,
+  .dark .glass-bar {
+    background-color: #131D31;
+  }
+}

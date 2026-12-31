@@ -197,7 +197,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
       <Stack.Screen options={{ title: `Print · ${displayNumber}` }} />
       <ScrollView
         className="flex-1"
-        contentContainerClassName="w-full max-w-3xl self-center gap-6 px-4 pb-6 pt-4"
+        contentContainerClassName="w-full max-w-3xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
         contentInsetAdjustmentBehavior="automatic"
       >
         {/* Print size picker */}
@@ -205,15 +205,15 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
           className="gap-4 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
           style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
         >
-          <View className="flex-row items-center justify-between gap-3">
-            <View className="min-w-0 flex-1 gap-0.5">
+          <View className="flex-row items-center justify-between gap-4">
+            <View className="min-w-0 flex-1 gap-1">
               <Text
                 accessibilityRole="header"
-                className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+                className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
               >
                 Print size
               </Text>
-              <Text className="text-xs text-muted dark:text-muted-dark">
+              <Text className="text-meta text-muted dark:text-muted-dark">
                 {preset.description} · {preset.layout === "slip" ? "Thermal receipt layout" : "Sheet invoice layout"}
               </Text>
             </View>
@@ -241,7 +241,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
                     setPaperSizeId(option.id);
                     setNotice(null);
                   }}
-                  className={`min-h-14 flex-1 basis-[46%] justify-center rounded-xl border px-3 py-3 active:opacity-80 sm:basis-[22%] ${
+                  className={`min-h-14 flex-1 basis-[46%] justify-center rounded-xl border px-4 py-2 active:opacity-80 sm:basis-[22%] ${
                     selected
                       ? "border-accent bg-accenttint dark:border-accent-dark dark:bg-accenttint-dark"
                       : "border-line bg-canvas dark:border-line-dark dark:bg-canvas-dark"
@@ -252,14 +252,14 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
                   }}
                 >
                   <Text
-                    className={`text-sm font-bold ${
+                    className={`text-body font-bold ${
                       selected ? "text-accent dark:text-accent-dark" : "text-ink dark:text-ink-dark"
                     }`}
                   >
                     {option.label}
                   </Text>
                   <Text
-                    className={`text-xs ${
+                    className={`text-meta ${
                       selected ? "text-accent dark:text-accent-dark" : "text-muted dark:text-muted-dark"
                     }`}
                   >
@@ -270,7 +270,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
             })}
           </View>
 
-          <Text className="text-xs leading-4 text-muted dark:text-muted-dark">
+          <Text className="text-meta text-muted dark:text-muted-dark">
             Header: {formatBusinessHeaderSummary(settings)}
             {" · Reprinting uses the saved invoice record."}
           </Text>
@@ -278,7 +278,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
 
         {notice ? (
           <View
-            className={`rounded-2xl border px-4 py-3 ${
+            className={`rounded-2xl border px-4 py-4 ${
               notice.kind === "error"
                 ? "border-danger bg-dangersoft dark:border-danger-dark dark:bg-dangersoft-dark"
                 : "border-accentborder bg-accenttint dark:border-accentborder-dark dark:bg-accenttint-dark"
@@ -288,7 +288,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
             <Text
               selectable
               accessibilityRole={notice.kind === "error" ? "alert" : "text"}
-              className={`text-sm ${
+              className={`text-body ${
                 notice.kind === "error"
                   ? "text-danger dark:text-danger-dark"
                   : "text-accent dark:text-accent-dark"
@@ -300,10 +300,10 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
         ) : null}
 
         {/* Live preview */}
-        <View className="gap-3">
+        <View className="gap-4">
           <Text
             accessibilityRole="header"
-            className="px-1 text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+            className="px-1 text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
           >
             Preview ({preset.label})
           </Text>
@@ -317,7 +317,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
       </ScrollView>
 
       <BottomActionBar maxWidthClass="max-w-3xl">
-        <View className="flex-row gap-3">
+        <View className="flex-row gap-4">
           <ActionButton
             label={busyAction === "print" ? "Opening…" : `Print (${preset.label})`}
             icon={printIcon}

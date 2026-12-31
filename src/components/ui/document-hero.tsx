@@ -66,46 +66,48 @@ export function DocumentHero({
         boxShadow: preset.glow,
       }}
     >
-      {/* Luminous specular highlights */}
+      {/* Restrained diffused ambient light wash positioned away from primary copy */}
       <View
         pointerEvents="none"
-        className="absolute -right-12 -top-14 h-44 w-44 rounded-full"
-        style={{ backgroundColor: "rgba(255, 255, 255, 0.16)" }}
-      />
-      <View
-        pointerEvents="none"
-        className="absolute -bottom-16 -left-10 h-36 w-36 rounded-full"
-        style={{ backgroundColor: "rgba(255, 255, 255, 0.10)" }}
+        className="absolute inset-0"
+        style={{ backgroundImage: preset.orb }}
       />
 
       <View className="gap-6">
-        <View className="flex-row items-start justify-between gap-3">
-          <View className="min-w-0 flex-1 gap-1.5">
+        <View className="flex-row items-start justify-between gap-4">
+          <View className="min-w-0 flex-1 gap-1">
             {celebrate ? (
               <Animated.View
-                style={[badgeStyle, { backgroundColor: "rgba(255, 255, 255, 0.22)" }]}
-                className="mb-1 flex-row items-center gap-2 self-start rounded-full px-3 py-1"
+                style={[
+                  badgeStyle,
+                  {
+                    backgroundColor: colors.glass.heroChipFill,
+                    borderColor: colors.glass.heroChipBorder,
+                    borderWidth: 1,
+                  },
+                ]}
+                className="mb-1 flex-row items-center gap-2 self-start rounded-full px-2 py-1"
               >
                 <SymbolView
                   name={{ ios: "checkmark.circle.fill", android: "check_circle", web: "check_circle" }}
-                  size={15}
+                  size={14}
                   tintColor={colors.heroink}
                 />
-                <Text className="text-xs font-bold text-heroink">{eyebrow}</Text>
+                <Text className="text-meta font-bold text-heroink">{eyebrow}</Text>
               </Animated.View>
             ) : (
               <Text
-                className="text-xs font-bold uppercase tracking-widest"
+                className="text-meta font-semibold uppercase tracking-widest"
                 style={{ color: "rgba(255, 255, 255, 0.80)" }}
               >
                 {eyebrow}
               </Text>
             )}
-            <Text selectable className="text-2xl font-bold tracking-tight text-heroink">
+            <Text selectable className="text-heading font-bold tracking-tight text-heroink">
               {title}
             </Text>
             {subtitle ? (
-              <Text selectable className="text-xs font-medium" style={{ color: "rgba(255, 255, 255, 0.82)" }}>
+              <Text selectable className="text-meta font-medium" style={{ color: "rgba(255, 255, 255, 0.82)" }}>
                 {subtitle}
               </Text>
             ) : null}
@@ -116,13 +118,13 @@ export function DocumentHero({
         {metricValue ? (
           <View className="gap-1">
             {metricLabel ? (
-              <Text className="text-xs font-medium" style={{ color: "rgba(255, 255, 255, 0.80)" }}>
+              <Text className="text-meta font-medium" style={{ color: "rgba(255, 255, 255, 0.82)" }}>
                 {metricLabel}
               </Text>
             ) : null}
             <Text
               selectable
-              className={`text-[32px] font-bold tracking-tight text-heroink ${
+              className={`text-metric font-bold tracking-tight text-heroink ${
                 strikethroughMetric ? "line-through opacity-80" : ""
               }`}
               style={tabularNums}
@@ -134,16 +136,16 @@ export function DocumentHero({
 
         {meta && meta.length > 0 ? (
           <View
-            className="flex-row flex-wrap items-center gap-x-6 gap-y-3 border-t pt-4"
-            style={{ borderTopColor: "rgba(255, 255, 255, 0.24)" }}
+            className="flex-row flex-wrap items-center gap-x-6 gap-y-4 border-t pt-4"
+            style={{ borderTopColor: "rgba(255, 255, 255, 0.22)" }}
           >
             {meta.map(item => (
-              <View key={item.label} className="gap-0.5">
-                <Text className="text-xs font-medium" style={{ color: "rgba(255, 255, 255, 0.78)" }}>
+              <View key={item.label} className="gap-1">
+                <Text className="text-meta font-medium" style={{ color: "rgba(255, 255, 255, 0.78)" }}>
                   {item.label}
                 </Text>
                 <Text
-                  className="text-sm font-bold text-heroink"
+                  className="text-body font-bold text-heroink"
                   style={item.tabular ? tabularNums : undefined}
                 >
                   {item.value}

@@ -252,7 +252,7 @@ export function PaymentFormScreen() {
         <ScrollView
           className="flex-1 bg-canvas dark:bg-canvas-dark"
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4"
+          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4 sm:px-6"
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 16 }}
         >
           <DocumentHero
@@ -273,24 +273,24 @@ export function PaymentFormScreen() {
             {saved.allocations.map((allocation, index) => (
               <View
                 key={allocation.purchaseId}
-                className={`flex-row items-center justify-between gap-3 ${index < saved.allocations.length - 1 ? "border-b border-line pb-3 dark:border-line-dark" : ""}`}
+                className={`flex-row items-center justify-between gap-4 ${index < saved.allocations.length - 1 ? "border-b border-line pb-4 dark:border-line-dark" : ""}`}
               >
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className="text-sm font-semibold text-ink dark:text-ink-dark">
+                <View className="min-w-0 flex-1 gap-1">
+                  <Text className="text-body font-semibold text-ink dark:text-ink-dark">
                     {allocation.supplierInvoiceNumber ?? allocation.invoiceNumber ?? allocation.purchaseId}
                   </Text>
                   {allocation.supplierInvoiceNumber && allocation.invoiceNumber ? (
-                    <Text className="text-xs text-muted dark:text-muted-dark">{allocation.invoiceNumber}</Text>
+                    <Text className="text-meta text-muted dark:text-muted-dark">{allocation.invoiceNumber}</Text>
                   ) : null}
                 </View>
-                <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                   {formatMoney(allocation.amountMinor)}
                 </Text>
               </View>
             ))}
           </FormSection>
 
-          <View className="gap-3">
+          <View className="gap-4">
             <ActionButton
               label="View receipt"
               onPress={() => router.replace({ pathname: "/purchases/payments/[id]", params: { id: saved.id } })}
@@ -311,7 +311,7 @@ export function PaymentFormScreen() {
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
-        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
       >
         <FormSection title="Payment details">
           <BusinessDateField
@@ -322,21 +322,21 @@ export function PaymentFormScreen() {
             error={showErrors ? dateError : undefined}
           />
           <View className="gap-2">
-            <Text className="text-sm font-semibold text-ink dark:text-ink-dark">Supplier</Text>
+            <Text className="text-body font-semibold text-ink dark:text-ink-dark">Supplier</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={supplier ? `Change supplier: ${supplier.name}` : "Select supplier"}
               onPress={() => setStage("supplier")}
               testID="choose-payment-supplier"
-              className="min-h-14 flex-row items-center justify-between gap-3 rounded-xl border border-line bg-canvas px-4 py-3 active:bg-surface dark:border-line-dark dark:bg-canvas-dark dark:active:bg-surface-dark"
+              className="min-h-14 flex-row items-center justify-between gap-4 rounded-xl border border-line bg-canvas px-4 py-2 active:bg-surface dark:border-line-dark dark:bg-canvas-dark dark:active:bg-surface-dark"
               style={{ borderCurve: "continuous" }}
             >
               <View className="min-w-0 flex-1">
-                <Text className={`text-base ${supplier ? "font-semibold text-ink dark:text-ink-dark" : "text-muted dark:text-muted-dark"}`}>
+                <Text className={`text-body ${supplier ? "font-semibold text-ink dark:text-ink-dark" : "text-muted dark:text-muted-dark"}`}>
                   {supplier ? supplier.name : "Choose a supplier"}
                 </Text>
                 {supplier && supplier.active === false ? (
-                  <Text className="text-xs text-muted dark:text-muted-dark">Inactive supplier</Text>
+                  <Text className="text-meta text-muted dark:text-muted-dark">Inactive supplier</Text>
                 ) : null}
               </View>
               <SymbolView
@@ -346,7 +346,7 @@ export function PaymentFormScreen() {
               />
             </Pressable>
             {showErrors && hasSupplierError ? (
-              <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+              <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
                 {hasSupplierError}
               </Text>
             ) : null}
@@ -354,16 +354,16 @@ export function PaymentFormScreen() {
         </FormSection>
 
         {supplier ? (
-          <View className="gap-3">
-            <View className="flex-row items-end justify-between gap-3 px-1">
+          <View className="gap-4">
+            <View className="flex-row items-end justify-between gap-4 px-1">
               <Text
                 accessibilityRole="header"
-                className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+                className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
               >
                 Unpaid invoices
               </Text>
               {outstanding ? (
-                <Text className="text-xs font-semibold text-warning dark:text-warning-dark" style={tabularNums}>
+                <Text className="text-meta font-semibold text-warning dark:text-warning-dark" style={tabularNums}>
                   Due {formatMoney(outstanding.totalOutstandingMinor)}
                 </Text>
               ) : null}
@@ -386,7 +386,7 @@ export function PaymentFormScreen() {
                 icon={{ ios: "checkmark.seal", android: "verified", web: "verified" }}
               />
             ) : (
-              <View className="gap-3">
+              <View className="gap-4">
                 {invoices.map(invoice => {
                   const isSelected = Object.hasOwn(allocations, invoice.purchaseId);
                   const lineError = showErrors ? allocationCheck.errors[invoice.purchaseId] : undefined;
@@ -395,7 +395,7 @@ export function PaymentFormScreen() {
                   return (
                     <View
                       key={invoice.purchaseId}
-                      className={`gap-3 rounded-2xl border p-4 ${
+                      className={`gap-4 rounded-2xl border p-4 ${
                         isSelected
                           ? "border-accent bg-accenttint dark:border-accent-dark dark:bg-accenttint-dark"
                           : "border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
@@ -407,7 +407,7 @@ export function PaymentFormScreen() {
                         accessibilityState={{ checked: isSelected }}
                         accessibilityLabel={`${displayNumber}, due ${formatMoney(invoice.outstandingMinor)}`}
                         onPress={() => toggleInvoice(invoice)}
-                        className="flex-row items-center gap-3 active:opacity-75"
+                        className="flex-row items-center gap-4 active:opacity-75"
                       >
                         <SymbolView
                           name={isSelected
@@ -416,26 +416,26 @@ export function PaymentFormScreen() {
                           size={24}
                           tintColor={isSelected ? colors.accent : colors.muted}
                         />
-                        <View className="min-w-0 flex-1 gap-0.5">
-                          <Text className="text-base font-semibold text-ink dark:text-ink-dark" numberOfLines={1}>
+                        <View className="min-w-0 flex-1 gap-1">
+                          <Text className="text-body font-semibold text-ink dark:text-ink-dark" numberOfLines={1}>
                             {displayNumber}
                           </Text>
-                          <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                          <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                             {formatBusinessDate(invoice.businessDate)}
                             {invoice.supplierInvoiceNumber ? ` · ${invoice.invoiceNumber}` : ""}
                             {invoice.paidMinor > 0 ? ` · Paid ${formatMoney(invoice.paidMinor)}` : ""}
                           </Text>
                         </View>
                         <View className="items-end">
-                          <Text className="text-xs text-muted dark:text-muted-dark">Due</Text>
-                          <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                          <Text className="text-meta text-muted dark:text-muted-dark">Due</Text>
+                          <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                             {formatMoney(invoice.outstandingMinor)}
                           </Text>
                         </View>
                       </Pressable>
 
                       {isSelected ? (
-                        <View className="gap-3 border-t border-accentborder pt-3 dark:border-accentborder-dark">
+                        <View className="gap-4 border-t border-accentborder pt-4 dark:border-accentborder-dark">
                           <FormField
                             label="Amount to pay (₹)"
                             value={allocations[invoice.purchaseId]}
@@ -462,7 +462,7 @@ export function PaymentFormScreen() {
             )}
 
             {showErrors && invoices.length > 0 && allocationCheck.summaryError ? (
-              <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+              <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
                 {allocationCheck.summaryError}
               </Text>
             ) : null}
@@ -491,10 +491,10 @@ export function PaymentFormScreen() {
 
         {saveError ? (
           <View
-            className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+            className="rounded-2xl border border-danger bg-dangersoft px-4 py-4 dark:border-danger-dark dark:bg-dangersoft-dark"
             style={{ borderCurve: "continuous" }}
           >
-            <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
+            <Text accessibilityRole="alert" className="text-body text-danger dark:text-danger-dark">
               {saveError}
             </Text>
           </View>
@@ -502,11 +502,11 @@ export function PaymentFormScreen() {
       </ScrollView>
 
       <BottomActionBar>
-        <View className="flex-row items-center justify-between gap-3 px-1 pb-1">
-          <Text className="text-xs font-medium text-muted dark:text-muted-dark" style={tabularNums}>
+        <View className="flex-row items-center justify-between gap-4 px-1 pb-1">
+          <Text className="text-meta font-medium text-muted dark:text-muted-dark" style={tabularNums}>
             {allocationCheck.selected.length} {allocationCheck.selected.length === 1 ? "invoice" : "invoices"} selected
           </Text>
-          <Text className="text-lg font-bold tracking-tight text-accent dark:text-accent-dark" style={tabularNums}>
+          <Text className="text-heading font-bold tracking-tight text-accent dark:text-accent-dark" style={tabularNums}>
             {formatMoney(allocationCheck.totalMinor)}
           </Text>
         </View>

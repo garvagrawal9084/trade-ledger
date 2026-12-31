@@ -11,7 +11,7 @@ type JoinedTerm = {
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
-  product: { name: string; unit?: string | null; currency: string; active: boolean };
+  product: { name: string; unit?: string | null; piecesPerCrate?: number | null; currency: string; active: boolean };
   area: { name: string; active: boolean };
 };
 
@@ -33,6 +33,7 @@ function serialize(term: JoinedTerm) {
     productActive: term.product.active,
     areaActive: term.area.active,
     unit: term.product.unit ?? null,
+    piecesPerCrate: term.product.piecesPerCrate ?? null,
     currency: term.product.currency,
     salePriceMinor: term.salePriceMinor,
     active: term.active,

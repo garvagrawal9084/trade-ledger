@@ -45,18 +45,18 @@ export function StatePanel({ title, message, kind = "empty", icon, tone = "emera
           <IconTile icon={resolvedIcon} tone={isError ? "rose" : tone} size="lg" />
         </View>
       )}
-      <View className="max-w-xs items-center gap-1.5">
-        <Text className="text-center text-lg font-bold tracking-tight text-ink dark:text-ink-dark">
+      <View className="max-w-xs items-center gap-1">
+        <Text className="text-center text-heading font-bold tracking-tight text-ink dark:text-ink-dark">
           {title}
         </Text>
         {message ? (
-          <Text className="text-center text-sm leading-5 text-muted dark:text-muted-dark">
+          <Text className="text-center text-meta text-muted dark:text-muted-dark">
             {message}
           </Text>
         ) : null}
       </View>
       {actionLabel && onAction ? (
-        <View className="pt-1">
+        <View className="pt-2">
           <ActionButton label={actionLabel} onPress={onAction} subtle compact />
         </View>
       ) : null}

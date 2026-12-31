@@ -44,8 +44,8 @@ export function DirectoryForm({ api, id, singular, returnHref }: Props) {
   return (
     <FormFrame label={id ? "Save changes" : `Add ${singular}`} saving={editor.saving}
       disabled={!!id && !editor.dirty} error={editor.saveError} onSave={onSave} onCancel={editor.leave}>
-      <FormSection title={singular === "supplier" ? "Supplier details" : "Driver details"}>
-        <FormField label="Name" placeholder={singular === "supplier" ? "Company or supplier name" : "Driver name"}
+      <FormSection title={singular === "supplier" ? "Supplier details" : singular === "area" ? "Area details" : "Driver details"}>
+        <FormField label="Name" placeholder={singular === "supplier" ? "Company or supplier name" : singular === "area" ? "e.g. Downtown, North Zone" : "Driver name"}
           value={values.name} autoCapitalize="words" returnKeyType="done" editable={!editor.saving}
           error={nameError} testID="record-name" onChangeText={value => { setNameError(undefined); editor.change("name", value); }} />
       </FormSection>
@@ -56,6 +56,14 @@ export function DirectoryForm({ api, id, singular, returnHref }: Props) {
           subtle
           icon={{ ios: "shippingbox", android: "inventory_2", web: "inventory_2" }}
           onPress={() => router.push({ pathname: "/purchases/supplier-pricing/[id]", params: { id } })}
+        />
+      ) : null}
+      {singular === "area" && id ? (
+        <ActionButton
+          label="Manage area selling prices"
+          subtle
+          icon={{ ios: "tag", android: "sell", web: "sell" }}
+          onPress={() => router.push({ pathname: "/sales/area-pricing/[id]", params: { id } })}
         />
       ) : null}
     </FormFrame>

@@ -20,7 +20,7 @@ export function BusinessDateField({ value, onChange, error, label = "Purchase da
   const date = dateForPicker(value);
   return (
     <View className="gap-2">
-      <Text className="text-sm font-semibold text-ink dark:text-ink-dark">{label}</Text>
+      <Text className="text-body font-semibold text-ink dark:text-ink-dark">{label}</Text>
       {Platform.OS === "android" ? (
         <>
           <ActionButton label={value} secondary onPress={() => setShowPicker(true)} testID={testID}
@@ -33,7 +33,7 @@ export function BusinessDateField({ value, onChange, error, label = "Purchase da
         <DateTimePicker mode="date" display="compact" value={date} accentColor={colors.accent} testID={testID}
           themeVariant={colors.dark ? "dark" : "light"} onValueChange={(_event, selected) => onChange(businessDateFromPicker(selected))} />
       )}
-      {error ? <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">{error}</Text> : null}
+      {error ? <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">{error}</Text> : null}
     </View>
   );
 }

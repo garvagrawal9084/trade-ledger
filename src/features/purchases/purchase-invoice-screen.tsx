@@ -14,6 +14,7 @@ import { errorMessage } from "@/services/api";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
+import { cratePriceMinor, formatCrateBreakdown, formatDamageUnitLabel } from "@/utils/quantity";
 import { BusinessDateField } from "./business-date-field";
 import { currentBusinessDate, formatBusinessDate } from "./business-date";
 import { CatalogPicker } from "./catalog-picker";
@@ -269,7 +270,13 @@ export function PurchaseInvoiceScreen() {
           singular="product"
           plural="products"
           selectedIds={activeGroup.lines.map(line => line.supplierPriceId)}
-          details={product => `${formatMoney(product.purchasePriceMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""}`}
+          details={product => {
+            if (product.piecesPerCrate !== null) {
+              const crateMinor = cratePriceMinor(product.purchasePriceMinor, product.piecesPerCrate);
+              return `${formatMoney(product.purchasePriceMinor, product.currency)} / pc · ${product.piecesPerCrate} pcs/crate${crateMinor !== null ? ` (${formatMoney(crateMinor, product.currency)}/crate)` : ""}`;
+            }
+            return `${formatMoney(product.purchasePriceMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""}`;
+          }}
           selectionError={productSelectionError}
           multiple
           onSelect={addProduct}
@@ -286,7 +293,7 @@ export function PurchaseInvoiceScreen() {
         <Stack.Screen options={{ title: "Purchase saved" }} />
         <ScrollView
           className="flex-1 bg-canvas dark:bg-canvas-dark"
-          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4"
+          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4 sm:px-6"
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 16 }}
           contentInsetAdjustmentBehavior="automatic"
         >
@@ -312,26 +319,26 @@ export function PurchaseInvoiceScreen() {
             {saved.suppliers.map((supplier, index) => (
               <View
                 key={supplier.supplierId ?? supplier.supplierName}
-                className={`flex-row items-center justify-between gap-3 px-4 py-4 ${
+                className={`flex-row items-center justify-between gap-4 px-4 py-4 ${
                   index < saved.suppliers.length - 1 ? "border-b border-line dark:border-line-dark" : ""
                 }`}
               >
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className="text-base font-semibold text-ink dark:text-ink-dark">
+                <View className="min-w-0 flex-1 gap-1">
+                  <Text className="text-body font-semibold text-ink dark:text-ink-dark">
                     {supplier.supplierName}
                   </Text>
-                  <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                  <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                     Remaining credit {formatMoney(supplier.creditBalanceMinor)}
                   </Text>
                 </View>
-                <Text className="text-base font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                   {formatMoney(supplier.payableMinor)}
                 </Text>
               </View>
             ))}
           </View>
 
-          <View className="gap-3">
+          <View className="gap-4">
             <ActionButton
               label="Done"
               onPress={() => { disablePrevention(); router.replace("/"); }}
@@ -360,7 +367,7 @@ export function PurchaseInvoiceScreen() {
         <Stack.Screen options={{ title: "Review purchase invoice" }} />
         <ScrollView
           className="flex-1"
-          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4"
+          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
         >
@@ -377,7 +384,7 @@ export function PurchaseInvoiceScreen() {
             ]}
           />
 
-          <View className="gap-3">
+          <View className="gap-4">
             {draft.suppliers.map(group => {
               const subtotal = groupTotals[group.supplier.id];
               return (
@@ -386,12 +393,12 @@ export function PurchaseInvoiceScreen() {
                   className="overflow-hidden rounded-2xl border border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
                   style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
                 >
-                  <View className="flex-row items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3 dark:border-line-dark dark:bg-surface-dark">
-                    <Text className="min-w-0 flex-1 text-base font-bold text-ink dark:text-ink-dark">
+                  <View className="flex-row items-center justify-between gap-4 border-b border-line bg-surface px-4 py-4 dark:border-line-dark dark:bg-surface-dark">
+                    <Text className="min-w-0 flex-1 text-body font-bold text-ink dark:text-ink-dark">
                       {group.supplier.name}
                     </Text>
                     {subtotal ? (
-                      <Text className="text-base font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                      <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                         {formatMoney(subtotal.payable)}
                       </Text>
                     ) : null}
@@ -402,23 +409,29 @@ export function PurchaseInvoiceScreen() {
                       return (
                         <View
                           key={line.productId}
-                          className={`flex-row items-start justify-between gap-3 py-3 ${
+                          className={`flex-row items-start justify-between gap-4 py-4 ${
                             index < group.lines.length - 1 ? "border-b border-line dark:border-line-dark" : ""
                           }`}
                         >
                           <View className="min-w-0 flex-1 gap-1">
-                            <Text className="text-sm font-semibold text-ink dark:text-ink-dark">
+                            <Text className="text-body font-semibold text-ink dark:text-ink-dark">
                               {line.productName}
                             </Text>
-                            <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
-                              {line.quantity} {line.unit ?? "units"} × ₹{line.unitPrice}
+                            <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                              {formatCrateBreakdown({
+                                quantity: calculated?.quantity ?? line.quantity,
+                                piecesPerCrate: line.piecesPerCrate,
+                                crateCount: calculated?.crateCount ?? null,
+                                loosePieces: calculated?.loosePieces ?? null,
+                                unit: line.unit,
+                              })} × ₹{line.unitPrice}
                             </Text>
-                            <Text className="text-xs text-muted dark:text-muted-dark">
-                              Damage: {line.damagedQuantity} · Credit: ₹{line.damageCredit} · LESS: {discountLabel(line)}
+                            <Text className="text-meta text-muted dark:text-muted-dark">
+                              Damage: {line.damagedQuantity}{line.piecesPerCrate !== null ? ` ${formatDamageUnitLabel(line.unit, line.piecesPerCrate)}` : ""} · Credit: ₹{line.damageCredit} · LESS: {discountLabel(line)}
                             </Text>
                           </View>
                           {calculated ? (
-                            <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                            <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                               {formatMoney(calculated.totalAmountMinor)}
                             </Text>
                           ) : null}
@@ -434,10 +447,10 @@ export function PurchaseInvoiceScreen() {
           {totals ? <InvoiceTotals totals={totals} /> : null}
           {saveError ? (
             <View
-              className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+              className="rounded-2xl border border-danger bg-dangersoft px-4 py-4 dark:border-danger-dark dark:bg-dangersoft-dark"
               style={{ borderCurve: "continuous" }}
             >
-              <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
+              <Text accessibilityRole="alert" className="text-body text-danger dark:text-danger-dark">
                 {saveError}
               </Text>
             </View>
@@ -469,7 +482,7 @@ export function PurchaseInvoiceScreen() {
       <Stack.Screen options={{ title: "New purchase invoice" }} />
       <ScrollView
         className="flex-1"
-        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -492,10 +505,10 @@ export function PurchaseInvoiceScreen() {
           />
         </FormSection>
 
-        <View className="gap-3">
-          <View className="flex-row items-center justify-between gap-3 px-1">
+        <View className="gap-4">
+          <View className="flex-row items-center justify-between gap-4 px-1">
             <Text
-              className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+              className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
               accessibilityRole="header"
             >
               Suppliers ({draft.suppliers.length})
@@ -514,13 +527,13 @@ export function PurchaseInvoiceScreen() {
               className="rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
               style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
             >
-              <Text className="text-sm leading-5 text-muted dark:text-muted-dark">
+              <Text className="text-body text-muted dark:text-muted-dark">
                 Add every supplier who delivered products for this invoice.
               </Text>
             </View>
           ) : null}
           {showErrors && validation.supplier ? (
-            <Text accessibilityRole="alert" className="px-1 text-xs font-medium text-danger dark:text-danger-dark">
+            <Text accessibilityRole="alert" className="px-1 text-meta font-medium text-danger dark:text-danger-dark">
               {validation.supplier}
             </Text>
           ) : null}
@@ -536,7 +549,7 @@ export function PurchaseInvoiceScreen() {
                 accessibilityLabel={`Edit ${group.supplier.name}`}
                 testID={`edit-supplier-${id}`}
                 onPress={() => setActiveSupplierId(id)}
-                className={`flex-row items-center justify-between gap-3 rounded-2xl border px-4 py-3 active:opacity-80 ${
+                className={`flex-row items-center justify-between gap-4 rounded-2xl border px-4 py-4 active:opacity-80 ${
                   selected
                     ? "border-accent bg-accenttint dark:border-accent-dark dark:bg-accenttint-dark"
                     : "border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
@@ -544,20 +557,20 @@ export function PurchaseInvoiceScreen() {
                 style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
               >
                 <View className="min-w-0 flex-1 gap-1">
-                  <Text className="text-base font-semibold text-ink dark:text-ink-dark">
+                  <Text className="text-body font-semibold text-ink dark:text-ink-dark">
                     {group.supplier.name}
                   </Text>
-                  <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                  <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                     {group.lines.length} {group.lines.length === 1 ? "product" : "products"}
                     {subtotal ? ` · ${formatMoney(subtotal.payable)} payable` : ""}
                   </Text>
                   {showErrors && !subtotal ? (
-                    <Text className="text-xs font-medium text-danger dark:text-danger-dark">
+                    <Text className="text-meta font-medium text-danger dark:text-danger-dark">
                       Details incomplete
                     </Text>
                   ) : null}
                 </View>
-                <Text className="text-xs font-semibold text-accent dark:text-accent-dark">
+                <Text className="text-meta font-semibold text-accent dark:text-accent-dark">
                   {selected ? "Editing" : "Edit"}
                 </Text>
               </Pressable>
@@ -567,13 +580,13 @@ export function PurchaseInvoiceScreen() {
 
         {activeGroup ? (
           <>
-            <View className="flex-row items-center justify-between gap-3 border-t border-line pt-6 dark:border-line-dark">
-              <View className="min-w-0 flex-1 gap-0.5">
-                <Text className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark">
+            <View className="flex-row items-center justify-between gap-4 border-t border-line pt-6 dark:border-line-dark">
+              <View className="min-w-0 flex-1 gap-1">
+                <Text className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark">
                   Editing supplier
                 </Text>
                 <Text
-                  className="text-lg font-bold tracking-tight text-ink dark:text-ink-dark"
+                  className="text-heading font-bold tracking-tight text-ink dark:text-ink-dark"
                   accessibilityRole="header"
                 >
                   {activeGroup.supplier.name}
@@ -590,10 +603,10 @@ export function PurchaseInvoiceScreen() {
               />
             </View>
 
-            <View className="gap-3">
-              <View className="flex-row items-center justify-between gap-3 px-1">
+            <View className="gap-4">
+              <View className="flex-row items-center justify-between gap-4 px-1">
                 <Text
-                  className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+                  className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
                   accessibilityRole="header"
                 >
                   Products ({activeGroup.lines.length})
@@ -608,7 +621,7 @@ export function PurchaseInvoiceScreen() {
                 />
               </View>
               {showErrors && activeValidation?.products ? (
-                <Text accessibilityRole="alert" className="px-1 text-xs font-medium text-danger dark:text-danger-dark">
+                <Text accessibilityRole="alert" className="px-1 text-meta font-medium text-danger dark:text-danger-dark">
                   {activeValidation.products}
                 </Text>
               ) : null}
@@ -645,15 +658,15 @@ export function PurchaseInvoiceScreen() {
             </View>
 
             <FormSection title="Supplier credit">
-              <View className="flex-row items-center justify-between gap-3">
-                <Text className="text-sm text-muted dark:text-muted-dark">Available prior credit</Text>
-                <Text className="text-base font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+              <View className="flex-row items-center justify-between gap-4">
+                <Text className="text-body text-muted dark:text-muted-dark">Available prior credit</Text>
+                <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                   {activeCredit?.balance != null ? formatMoney(activeCredit.balance) : "Loading…"}
                 </Text>
               </View>
               {activeCredit?.error ? (
                 <View className="gap-2">
-                  <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+                  <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
                     {activeCredit.error}
                   </Text>
                   <ActionButton
@@ -674,15 +687,15 @@ export function PurchaseInvoiceScreen() {
                 testID="credit-applied"
               />
               {activeTotals ? (
-                <View className="flex-row items-center justify-between border-t border-line pt-3 dark:border-line-dark">
-                  <Text className="text-sm font-semibold text-ink dark:text-ink-dark">Supplier payable</Text>
-                  <Text className="text-base font-bold text-accent dark:text-accent-dark" style={tabularNums}>
+                <View className="flex-row items-center justify-between border-t border-line pt-4 dark:border-line-dark">
+                  <Text className="text-body font-semibold text-ink dark:text-ink-dark">Supplier payable</Text>
+                  <Text className="text-body font-bold text-accent dark:text-accent-dark" style={tabularNums}>
                     {formatMoney(activeTotals.payable)}
                   </Text>
                 </View>
               ) : null}
               {showErrors && activeError ? (
-                <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+                <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
                   {activeError}
                 </Text>
               ) : null}
@@ -700,17 +713,17 @@ export function PurchaseInvoiceScreen() {
 
         {totals ? <InvoiceTotals totals={totals} /> : null}
         {showErrors && totalsError ? (
-          <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+          <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
             {totalsError}
           </Text>
         ) : null}
         {showErrors && !validation.valid ? (
-          <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+          <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
             Complete the highlighted fields for all suppliers.
           </Text>
         ) : null}
         {showErrors && validation.valid && !balancesLoaded ? (
-          <Text accessibilityRole="alert" className="text-xs text-muted dark:text-muted-dark">
+          <Text accessibilityRole="alert" className="text-meta text-muted dark:text-muted-dark">
             Wait for all supplier credit balances to load.
           </Text>
         ) : null}
@@ -718,17 +731,17 @@ export function PurchaseInvoiceScreen() {
 
       <BottomActionBar>
         {totals ? (
-          <View className="flex-row items-center justify-between gap-3 px-1 pb-1">
-            <Text className="text-xs font-medium text-muted dark:text-muted-dark" style={tabularNums}>
+          <View className="flex-row items-center justify-between gap-4 px-1 pb-1">
+            <Text className="text-meta font-medium text-muted dark:text-muted-dark" style={tabularNums}>
               {draft.suppliers.length} {draft.suppliers.length === 1 ? "supplier" : "suppliers"} · {productCount}{" "}
               {productCount === 1 ? "item" : "items"}
             </Text>
-            <Text className="text-lg font-bold tracking-tight text-accent dark:text-accent-dark" style={tabularNums}>
+            <Text className="text-heading font-bold tracking-tight text-accent dark:text-accent-dark" style={tabularNums}>
               {formatMoney(totals.payable)}
             </Text>
           </View>
         ) : null}
-        <View className="flex-row gap-3">
+        <View className="flex-row gap-4">
           <ActionButton
             label="Review"
             secondary
