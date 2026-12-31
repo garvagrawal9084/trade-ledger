@@ -1,11 +1,14 @@
 import mongoose, { Types } from "mongoose";
 import { Area, AuditLog, Counter, Driver, DriverSale, Product } from "../models/index.ts";
+import { decimalsAddTo } from "../models/fields.ts";
 import { ApiError, invalidInput } from "../utils/api-error.ts";
 import {
   calculateDispatchLine,
   calculateSettledLine,
+  compareDecimals,
   dispatchMatchesCreateInput,
   normalizeDecimalQuantity,
+  subtractDecimals,
   sumMinorAmounts,
   type DriverSaleCancelInput,
   type DriverSaleCreateInput,
@@ -13,17 +16,26 @@ import {
   type DriverSaleListOptions,
   type DriverSaleSettleInput,
 } from "../utils/driver-sale-calculation.ts";
+import {
+  getHandedOverQuantitiesForSales,
+  listHandoversForSale,
+} from "./damage-handover-service.ts";
 
 type DriverSaleLineLean = {
   productId: Types.ObjectId;
   productName: string;
   unit?: string | null;
+  piecesPerCrate?: number | null;
+  crateCount?: number | null;
+  loosePieces?: number | null;
   saleUnitPriceMinor: number;
   dispatchedQuantity: Types.Decimal128;
   returnedQuantity?: Types.Decimal128 | null;
+  damagedQuantity?: Types.Decimal128 | null;
   soldQuantity?: Types.Decimal128 | null;
   grossAmountMinor: number | null;
   returnAmountMinor?: number | null;
+  damageReturnAmountMinor?: number | null;
   netSalesAmountMinor?: number | null;
 };
 
@@ -39,6 +51,7 @@ type DriverSaleLean = {
   items: DriverSaleLineLean[];
   grossTotalMinor: number | null;
   returnTotalMinor: number | null;
+  damageReturnTotalMinor?: number | null;
   netSalesTotalMinor: number | null;
   status: "draft" | "dispatched" | "finalized" | "cancelled";
   __v?: number;
@@ -55,6 +68,8 @@ type AuditEntryLean = {
   createdAt: Date;
 };
 
+const zeroDecimal = Types.Decimal128.fromString("0");
+
 function decimalToText(value: Types.Decimal128 | string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   try {
@@ -62,6 +77,48 @@ function decimalToText(value: Types.Decimal128 | string | null | undefined): str
   } catch {
     return value.toString();
   }
+}
+
+function resolveCrateDispatchQuantity(
+  productName: string,
+  piecesPerCrate: number | null | undefined,
+  item: { crateCount: number | null; loosePieces: number | null; dispatchedQuantity: string | null },
+) {
+  if (item.crateCount !== null) {
+    if (piecesPerCrate == null) {
+      throw invalidInput(`${productName} is not configured as a crate product.`);
+    }
+    const loosePieces = item.loosePieces ?? 0;
+    const totalPieces = BigInt(item.crateCount) * BigInt(piecesPerCrate) + BigInt(loosePieces);
+    if (totalPieces <= 0n) {
+      throw invalidInput(`Enter at least one crate or loose piece for ${productName}.`);
+    }
+    const delivered = totalPieces.toString();
+    if (
+      item.dispatchedQuantity !== null &&
+      !decimalsAddTo(
+        Types.Decimal128.fromString(delivered),
+        zeroDecimal,
+        Types.Decimal128.fromString(item.dispatchedQuantity),
+      )
+    ) {
+      throw invalidInput(
+        `Submitted quantity for ${productName} does not match crates × pieces per crate + loose pieces.`,
+      );
+    }
+    return {
+      dispatchedQuantity: delivered,
+      piecesPerCrate,
+      crateCount: item.crateCount,
+      loosePieces,
+    };
+  }
+  return {
+    dispatchedQuantity: item.dispatchedQuantity!,
+    piecesPerCrate: null as number | null,
+    crateCount: null as number | null,
+    loosePieces: null as number | null,
+  };
 }
 
 function serializeBase(record: DriverSaleLean) {
@@ -78,6 +135,7 @@ function serializeBase(record: DriverSaleLean) {
     itemCount: record.items.length,
     grossTotalMinor: record.grossTotalMinor ?? null,
     returnTotalMinor: record.returnTotalMinor ?? null,
+    damageReturnTotalMinor: record.damageReturnTotalMinor ?? null,
     netSalesTotalMinor: record.netSalesTotalMinor ?? null,
     version: record.__v ?? 0,
     createdAt: record.createdAt.toISOString(),
@@ -85,19 +143,43 @@ function serializeBase(record: DriverSaleLean) {
   };
 }
 
-function serializeLine(line: DriverSaleLineLean) {
+function serializeLine(
+  line: DriverSaleLineLean,
+  handedOverQuantity = "0",
+) {
+  const damagedText = decimalToText(line.damagedQuantity);
+  const remainingDamageQuantity =
+    damagedText === null
+      ? null
+      : compareDecimals(handedOverQuantity, damagedText) >= 0
+        ? "0"
+        : subtractDecimals(damagedText, handedOverQuantity);
+
   return {
     productId: line.productId.toString(),
     productName: line.productName,
     unit: line.unit ?? null,
+    piecesPerCrate: line.piecesPerCrate ?? null,
+    crateCount: line.crateCount ?? null,
+    loosePieces: line.loosePieces ?? null,
     saleUnitPriceMinor: line.saleUnitPriceMinor,
     dispatchedQuantity: decimalToText(line.dispatchedQuantity) ?? "0",
     returnedQuantity: decimalToText(line.returnedQuantity),
+    damagedQuantity: damagedText,
     soldQuantity: decimalToText(line.soldQuantity),
     grossAmountMinor: line.grossAmountMinor ?? null,
     returnAmountMinor: line.returnAmountMinor ?? null,
+    damageReturnAmountMinor: line.damageReturnAmountMinor ?? null,
     netSalesAmountMinor: line.netSalesAmountMinor ?? null,
+    handedOverQuantity,
+    remainingDamageQuantity,
   };
+}
+
+export async function listReportSales(startDate: string, endDate: string) {
+  const sales = await DriverSale.find({ businessDate: { $gte: startDate, $lte: endDate } })
+    .sort({ businessDate: 1, createdAt: 1, _id: 1 }).lean<DriverSaleLean[]>();
+  return sales.map(sale => ({ ...serializeBase(sale), items: sale.items.map(line => serializeLine(line)) }));
 }
 
 function serializeAudit(entries: AuditEntryLean[]) {
@@ -111,15 +193,26 @@ function serializeAudit(entries: AuditEntryLean[]) {
 }
 
 async function serializeDetail(record: DriverSaleLean, session?: mongoose.ClientSession) {
-  const auditEntries = await AuditLog.find({ entityType: "driverSale", entityId: record._id })
+  const auditQuery = AuditLog.find({ entityType: "driverSale", entityId: record._id })
     .sort({ createdAt: -1, _id: -1 })
     .select({ action: 1, reason: 1, previousVersion: 1, createdAt: 1 })
     .session(session ?? null)
     .lean<AuditEntryLean[]>();
 
+  // Keep transaction queries sequential per session.
+  const auditEntries = await auditQuery;
+  const handedOverMap = await getHandedOverQuantitiesForSales([record._id], session);
+  const handovers = await listHandoversForSale(record._id, session);
+
   return {
     ...serializeBase(record),
-    items: record.items.map(serializeLine),
+    items: record.items.map(line =>
+      serializeLine(
+        line,
+        handedOverMap.get(`${record._id.toString()}:${line.productId.toString()}`) ?? "0",
+      ),
+    ),
+    handovers,
     auditLogs: serializeAudit(auditEntries),
   };
 }
@@ -131,7 +224,13 @@ function snapshotCreateSource(
   businessDate: string;
   driverId: string;
   areaId: string | null;
-  items: { productId: string; dispatchedQuantity: string; saleUnitPriceMinor: number }[];
+  items: {
+    productId: string;
+    dispatchedQuantity: string;
+    crateCount: number | null;
+    loosePieces: number | null;
+    saleUnitPriceMinor: number;
+  }[];
 } | null {
   if (!earliestAudit) {
     return {
@@ -141,6 +240,8 @@ function snapshotCreateSource(
       items: record.items.map(line => ({
         productId: line.productId.toString(),
         dispatchedQuantity: line.dispatchedQuantity.toString(),
+        crateCount: line.crateCount ?? null,
+        loosePieces: line.loosePieces ?? null,
         saleUnitPriceMinor: line.saleUnitPriceMinor,
       })),
     };
@@ -156,7 +257,13 @@ function snapshotCreateSource(
     return null;
   }
 
-  const items: { productId: string; dispatchedQuantity: string; saleUnitPriceMinor: number }[] = [];
+  const items: {
+    productId: string;
+    dispatchedQuantity: string;
+    crateCount: number | null;
+    loosePieces: number | null;
+    saleUnitPriceMinor: number;
+  }[] = [];
   for (const entry of snapshot.items) {
     if (!entry || typeof entry !== "object") return null;
     const row = entry as Record<string, unknown>;
@@ -170,6 +277,8 @@ function snapshotCreateSource(
     items.push({
       productId: String(row.productId),
       dispatchedQuantity: String(row.dispatchedQuantity),
+      crateCount: typeof row.crateCount === "number" ? row.crateCount : null,
+      loosePieces: typeof row.loosePieces === "number" ? row.loosePieces : null,
       saleUnitPriceMinor: row.saleUnitPriceMinor,
     });
   }
@@ -263,7 +372,7 @@ export async function createDriverSale(input: DriverSaleCreateInput) {
 
       const products = await Product.find({ _id: { $in: productObjectIds }, active: true })
         .session(session)
-        .lean<{ _id: Types.ObjectId; name: string; unit?: string | null; currency: string }[]>();
+        .lean<{ _id: Types.ObjectId; name: string; unit?: string | null; piecesPerCrate?: number | null; currency: string }[]>();
       const productMap = new Map(products.map(product => [product._id.toString(), product]));
 
       const lines = input.items.map(item => {
@@ -271,17 +380,28 @@ export async function createDriverSale(input: DriverSaleCreateInput) {
         if (!product) throw invalidInput("Choose active products from the catalog.");
         if (product.currency !== "INR") throw invalidInput("Dispatch currency must be INR.");
 
-        const calculated = calculateDispatchLine(item.dispatchedQuantity, item.saleUnitPriceMinor);
+        const resolved = resolveCrateDispatchQuantity(product.name, product.piecesPerCrate, item);
+        let calculated: ReturnType<typeof calculateDispatchLine>;
+        try {
+          calculated = calculateDispatchLine(resolved.dispatchedQuantity, item.saleUnitPriceMinor);
+        } catch (error) {
+          throw invalidInput(error instanceof Error ? error.message : "Invalid dispatch line amount.");
+        }
         return {
           productId: product._id,
           productName: product.name,
           ...(product.unit ? { unit: product.unit } : {}),
+          piecesPerCrate: resolved.piecesPerCrate,
+          crateCount: resolved.crateCount,
+          loosePieces: resolved.loosePieces,
           saleUnitPriceMinor: item.saleUnitPriceMinor,
           dispatchedQuantity: Types.Decimal128.fromString(calculated.dispatchedQuantity),
           returnedQuantity: null,
+          damagedQuantity: null,
           soldQuantity: null,
           grossAmountMinor: calculated.grossAmountMinor,
           returnAmountMinor: null,
+          damageReturnAmountMinor: null,
           netSalesAmountMinor: null,
         };
       });
@@ -307,15 +427,18 @@ export async function createDriverSale(input: DriverSaleCreateInput) {
           items: lines,
           grossTotalMinor,
           returnTotalMinor: null,
+          damageReturnTotalMinor: null,
           netSalesTotalMinor: null,
           status: "dispatched",
         }],
         { session },
       );
 
+      const createdObject = created.toObject() as DriverSaleLean;
       return {
-        ...serializeBase(created.toObject() as DriverSaleLean),
-        items: (created.toObject() as DriverSaleLean).items.map(serializeLine),
+        ...serializeBase(createdObject),
+        items: createdObject.items.map(line => serializeLine(line)),
+        handovers: [],
         auditLogs: [],
       };
     });
@@ -347,15 +470,15 @@ export async function settleDriverSale(id: string, input: DriverSaleSettleInput)
       throw new ApiError(409, "CONFLICT", "This dispatch changed. Refresh it and try again.");
     }
 
-    const returnMap = new Map(input.items.map(item => [item.productId, item.returnedQuantity]));
-    if (returnMap.size !== sale.items.length) {
+    const settleMap = new Map(input.items.map(item => [item.productId, item]));
+    if (settleMap.size !== sale.items.length) {
       throw invalidInput("Confirm the returned quantity for every dispatched product.");
     }
 
     const nextItems = sale.items.map(line => {
       const productId = line.productId.toString();
-      const returnedInput = returnMap.get(productId);
-      if (returnedInput === undefined) {
+      const entry = settleMap.get(productId);
+      if (!entry) {
         throw invalidInput(`Enter the returned quantity for ${line.productName}.`);
       }
 
@@ -363,8 +486,9 @@ export async function settleDriverSale(id: string, input: DriverSaleSettleInput)
       try {
         calculated = calculateSettledLine(
           line.dispatchedQuantity.toString(),
-          returnedInput,
+          entry.returnedQuantity,
           line.saleUnitPriceMinor,
+          entry.damagedQuantity,
         );
       } catch (error) {
         throw invalidInput(
@@ -376,12 +500,17 @@ export async function settleDriverSale(id: string, input: DriverSaleSettleInput)
         productId: line.productId,
         productName: line.productName,
         ...(line.unit ? { unit: line.unit } : {}),
+        piecesPerCrate: line.piecesPerCrate ?? null,
+        crateCount: line.crateCount ?? null,
+        loosePieces: line.loosePieces ?? null,
         saleUnitPriceMinor: line.saleUnitPriceMinor,
         dispatchedQuantity: Types.Decimal128.fromString(calculated.dispatchedQuantity),
         returnedQuantity: Types.Decimal128.fromString(calculated.returnedQuantity),
+        damagedQuantity: Types.Decimal128.fromString(calculated.damagedQuantity),
         soldQuantity: Types.Decimal128.fromString(calculated.soldQuantity),
         grossAmountMinor: calculated.grossAmountMinor,
         returnAmountMinor: calculated.returnAmountMinor,
+        damageReturnAmountMinor: calculated.damageReturnAmountMinor,
         netSalesAmountMinor: calculated.netSalesAmountMinor,
       };
     });
@@ -389,6 +518,7 @@ export async function settleDriverSale(id: string, input: DriverSaleSettleInput)
     sale.set("items", nextItems);
     sale.grossTotalMinor = sumMinorAmounts(nextItems.map(line => line.grossAmountMinor));
     sale.returnTotalMinor = sumMinorAmounts(nextItems.map(line => line.returnAmountMinor));
+    sale.damageReturnTotalMinor = sumMinorAmounts(nextItems.map(line => line.damageReturnAmountMinor));
     sale.netSalesTotalMinor = sumMinorAmounts(nextItems.map(line => line.netSalesAmountMinor));
     sale.status = "finalized";
     await sale.save({ session });
@@ -419,6 +549,20 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
 
     const previousSnapshot = sale.toObject();
     const previousVersion = sale.__v ?? 0;
+    const handedOverMap = await getHandedOverQuantitiesForSales([sale._id], session);
+
+    const nextProductIds = new Set(input.items.map(item => item.productId));
+    for (const line of sale.items) {
+      const productId = line.productId.toString();
+      const handedOver = handedOverMap.get(`${sale._id.toString()}:${productId}`) ?? "0";
+      if (!nextProductIds.has(productId) && compareDecimals(handedOver, "0") > 0) {
+        throw new ApiError(
+          409,
+          "CONFLICT",
+          `Cannot remove ${line.productName} because ${handedOver} damaged ${line.piecesPerCrate != null ? "pcs" : (line.unit ?? "units")} have already been handed over to a supplier. Cancel the handover first.`,
+        );
+      }
+    }
 
     let nextDriverId = sale.driverId;
     let nextDriverName = sale.driverName;
@@ -447,7 +591,16 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
     }
 
     const existingLineMap = new Map(
-      sale.items.map(line => [line.productId.toString(), { productId: line.productId, productName: line.productName, unit: line.unit }]),
+      sale.items.map(line => [
+        line.productId.toString(),
+        {
+          productId: line.productId,
+          productName: line.productName,
+          unit: line.unit,
+          piecesPerCrate: line.piecesPerCrate ?? null,
+          damagedQuantity: line.damagedQuantity ?? null,
+        },
+      ]),
     );
     const missingProductIds = input.items
       .filter(item => !existingLineMap.has(item.productId))
@@ -456,7 +609,7 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
     const addedProducts = missingProductIds.length
       ? await Product.find({ _id: { $in: missingProductIds }, active: true })
         .session(session)
-        .lean<{ _id: Types.ObjectId; name: string; unit?: string | null; currency: string }[]>()
+        .lean<{ _id: Types.ObjectId; name: string; unit?: string | null; piecesPerCrate?: number | null; currency: string }[]>()
       : [];
     const addedProductMap = new Map(addedProducts.map(product => [product._id.toString(), product]));
 
@@ -466,11 +619,16 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
       let productObjectId: Types.ObjectId;
       let productName: string;
       let unit: string | undefined;
+      let piecesPerCrate: number | null;
 
       if (existingLine) {
         productObjectId = existingLine.productId;
         productName = existingLine.productName;
         unit = existingLine.unit ?? undefined;
+        piecesPerCrate = existingLine.piecesPerCrate;
+        if (piecesPerCrate !== null && item.crateCount === null) {
+          throw invalidInput(`Enter crates and loose pieces for ${productName}.`);
+        }
       } else {
         const added = addedProductMap.get(item.productId);
         if (!added) throw invalidInput("Newly added products must be active catalog items.");
@@ -478,23 +636,36 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
         productObjectId = added._id;
         productName = added.name;
         unit = added.unit ?? undefined;
+        piecesPerCrate = added.piecesPerCrate ?? null;
       }
 
+      const resolved = resolveCrateDispatchQuantity(productName, piecesPerCrate, item);
+
       if (!isFinalized) {
-        if (item.returnedQuantity !== undefined) {
+        if (item.returnedQuantity !== undefined || item.damagedQuantity !== undefined) {
           throw invalidInput("Use Settle returns to record return quantities on an open dispatch.");
         }
-        const calculated = calculateDispatchLine(item.dispatchedQuantity, item.saleUnitPriceMinor);
+        let calculated: ReturnType<typeof calculateDispatchLine>;
+        try {
+          calculated = calculateDispatchLine(resolved.dispatchedQuantity, item.saleUnitPriceMinor);
+        } catch (error) {
+          throw invalidInput(error instanceof Error ? error.message : `Invalid quantities for ${productName}.`);
+        }
         return {
           productId: productObjectId,
           productName,
           ...(unit ? { unit } : {}),
+          piecesPerCrate: resolved.piecesPerCrate,
+          crateCount: resolved.crateCount,
+          loosePieces: resolved.loosePieces,
           saleUnitPriceMinor: item.saleUnitPriceMinor,
           dispatchedQuantity: Types.Decimal128.fromString(calculated.dispatchedQuantity),
           returnedQuantity: null,
+          damagedQuantity: null,
           soldQuantity: null,
           grossAmountMinor: calculated.grossAmountMinor,
           returnAmountMinor: null,
+          damageReturnAmountMinor: null,
           netSalesAmountMinor: null,
         };
       }
@@ -503,12 +674,25 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
         throw invalidInput(`Confirm the returned quantity for ${productName}.`);
       }
 
+      const damagedQty =
+        item.damagedQuantity ??
+        (existingLine?.damagedQuantity != null ? decimalToText(existingLine.damagedQuantity)! : "0");
+      const handedOver = handedOverMap.get(`${sale._id.toString()}:${item.productId}`) ?? "0";
+      if (compareDecimals(damagedQty, handedOver) < 0) {
+        throw new ApiError(
+          409,
+          "CONFLICT",
+          `Damaged quantity for ${productName} cannot be less than ${handedOver} already handed over to suppliers. Cancel the handover first.`,
+        );
+      }
+
       let calculated: ReturnType<typeof calculateSettledLine>;
       try {
         calculated = calculateSettledLine(
-          item.dispatchedQuantity,
+          resolved.dispatchedQuantity,
           item.returnedQuantity,
           item.saleUnitPriceMinor,
+          damagedQty,
         );
       } catch (error) {
         throw invalidInput(
@@ -520,12 +704,17 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
         productId: productObjectId,
         productName,
         ...(unit ? { unit } : {}),
+        piecesPerCrate: resolved.piecesPerCrate,
+        crateCount: resolved.crateCount,
+        loosePieces: resolved.loosePieces,
         saleUnitPriceMinor: item.saleUnitPriceMinor,
         dispatchedQuantity: Types.Decimal128.fromString(calculated.dispatchedQuantity),
         returnedQuantity: Types.Decimal128.fromString(calculated.returnedQuantity),
+        damagedQuantity: Types.Decimal128.fromString(calculated.damagedQuantity),
         soldQuantity: Types.Decimal128.fromString(calculated.soldQuantity),
         grossAmountMinor: calculated.grossAmountMinor,
         returnAmountMinor: calculated.returnAmountMinor,
+        damageReturnAmountMinor: calculated.damageReturnAmountMinor,
         netSalesAmountMinor: calculated.netSalesAmountMinor,
       };
     });
@@ -539,9 +728,11 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
     sale.grossTotalMinor = sumMinorAmounts(nextItems.map(line => line.grossAmountMinor));
     if (isFinalized) {
       sale.returnTotalMinor = sumMinorAmounts(nextItems.map(line => line.returnAmountMinor!));
+      sale.damageReturnTotalMinor = sumMinorAmounts(nextItems.map(line => line.damageReturnAmountMinor!));
       sale.netSalesTotalMinor = sumMinorAmounts(nextItems.map(line => line.netSalesAmountMinor!));
     } else {
       sale.returnTotalMinor = null;
+      sale.damageReturnTotalMinor = null;
       sale.netSalesTotalMinor = null;
     }
 
@@ -573,6 +764,15 @@ export async function cancelDriverSale(id: string, input: DriverSaleCancelInput)
     }
     if (input.version !== undefined && (sale.__v ?? 0) !== input.version) {
       throw new ApiError(409, "CONFLICT", "This invoice changed. Refresh it and try again.");
+    }
+
+    const handedOverMap = await getHandedOverQuantitiesForSales([sale._id], session);
+    if ([...handedOverMap.values()].some(qty => compareDecimals(qty, "0") > 0)) {
+      throw new ApiError(
+        409,
+        "CONFLICT",
+        "Cancel the linked supplier damage handover(s) before cancelling this dispatch invoice.",
+      );
     }
 
     const previousSnapshot = sale.toObject();

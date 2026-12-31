@@ -227,30 +227,32 @@ export type PurchaseDetail = PurchaseSummary & {
   payments: PurchasePaymentRef[];
 };
 
+export function readPurchaseDetail(value: unknown): PurchaseDetail {
+  const row = readObject(value);
+  const summary = readSummary(row);
+  const currency = typeof row.currency === "string" && /^[A-Z]{3}$/.test(row.currency) ? row.currency : "INR";
+  const creditEarnedMinor = readMinor(row.creditEarnedMinor);
+  const creditAppliedMinor = readMinor(row.creditAppliedMinor);
+  const suppliers = Array.isArray(row.suppliers) ? row.suppliers.map(readSupplierGroup) : [{
+    supplierId: null, supplierName: summary.supplierName,
+    supplierInvoiceNumber: typeof row.supplierInvoiceNumber === "string" ? row.supplierInvoiceNumber : null,
+    items: readItems(row.items), netTotalMinor: summary.netTotalMinor, payableMinor: summary.payableMinor,
+    paidMinor: summary.paidMinor, outstandingMinor: summary.outstandingMinor,
+    creditEarnedMinor, creditAppliedMinor, creditBalanceMinor: null,
+  }];
+  return {
+    ...summary,
+    currency,
+    grossTotalMinor: readOptionalMinor(row.grossTotalMinor),
+    damageTotalMinor: readOptionalMinor(row.damageTotalMinor),
+    discountTotalMinor: readOptionalMinor(row.discountTotalMinor),
+    creditEarnedMinor,
+    creditAppliedMinor,
+    suppliers,
+    payments: readPurchasePayments(row.payments),
+  };
+}
+
 export function getPurchase(id: string, signal?: AbortSignal): Promise<PurchaseDetail> {
-  return apiRequest(`/purchases/${encodeURIComponent(id)}`, payload => {
-    const row = readObject(readObject(payload).data);
-    const summary = readSummary(row);
-    const currency = typeof row.currency === "string" && /^[A-Z]{3}$/.test(row.currency) ? row.currency : "INR";
-    const creditEarnedMinor = readMinor(row.creditEarnedMinor);
-    const creditAppliedMinor = readMinor(row.creditAppliedMinor);
-    const suppliers = Array.isArray(row.suppliers) ? row.suppliers.map(readSupplierGroup) : [{
-      supplierId: null, supplierName: summary.supplierName,
-      supplierInvoiceNumber: typeof row.supplierInvoiceNumber === "string" ? row.supplierInvoiceNumber : null,
-      items: readItems(row.items), netTotalMinor: summary.netTotalMinor, payableMinor: summary.payableMinor,
-      paidMinor: summary.paidMinor, outstandingMinor: summary.outstandingMinor,
-      creditEarnedMinor, creditAppliedMinor, creditBalanceMinor: null,
-    }];
-    return {
-      ...summary,
-      currency,
-      grossTotalMinor: readOptionalMinor(row.grossTotalMinor),
-      damageTotalMinor: readOptionalMinor(row.damageTotalMinor),
-      discountTotalMinor: readOptionalMinor(row.discountTotalMinor),
-      creditEarnedMinor,
-      creditAppliedMinor,
-      suppliers,
-      payments: readPurchasePayments(row.payments),
-    };
-  }, { signal });
+  return apiRequest(`/purchases/${encodeURIComponent(id)}`, payload => readPurchaseDetail(readObject(payload).data), { signal });
 }

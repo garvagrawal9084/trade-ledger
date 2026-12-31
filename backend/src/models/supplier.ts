@@ -10,5 +10,7 @@ const supplierSchema = new Schema(
 );
 
 supplierSchema.index({ active: 1, name: 1 });
+supplierSchema.index({ name: 1, _id: 1 });
+supplierSchema.index({ active: 1, name: 1, _id: 1 });
 
 export const Supplier = model("Supplier", supplierSchema, "suppliers");

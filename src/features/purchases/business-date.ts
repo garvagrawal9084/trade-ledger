@@ -32,6 +32,13 @@ export function businessDateFromPicker(date: Date) {
   return `${year}-${month}-${day}`;
 }
 
+export function shiftBusinessDate(value: string, deltaDays: number) {
+  if (!isBusinessDate(value) || !Number.isSafeInteger(deltaDays)) return value;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + deltaDays);
+  return date.toISOString().slice(0, 10);
+}
+
 export function formatBusinessDate(value: string) {
   if (!isBusinessDate(value)) return value;
   const date = new Date(`${value}T00:00:00.000Z`);

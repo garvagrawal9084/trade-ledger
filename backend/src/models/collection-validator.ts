@@ -37,7 +37,7 @@ function addDatabaseConstraints(schema: JsonSchema) {
       property.minimum = 0;
     }
     if (name === "percentage") property.maximum = 100;
-    if (name === "businessDate") property.pattern = "^\\d{4}-\\d{2}-\\d{2}$";
+    if (name === "businessDate" || name.endsWith("BusinessDate")) property.pattern = "^\\d{4}-\\d{2}-\\d{2}$";
     if (name === "currency") property.pattern = "^[A-Z]{3}$";
     if (name === "previousSnapshot") property.bsonType = "object";
 

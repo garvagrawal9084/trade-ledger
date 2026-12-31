@@ -16,9 +16,12 @@ import { currentBusinessDate, formatBusinessDate } from "@/features/purchases/bu
 import { BusinessDateField } from "@/features/purchases/business-date-field";
 import { CatalogPicker } from "@/features/purchases/catalog-picker";
 import { errorMessage } from "@/services/api";
+import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
-import { formatMoney, moneyInput } from "@/utils/money";
+import { formatMoney, moneyInput, parseMoneyMinor } from "@/utils/money";
+import { cratePriceMinor, formatCrateBreakdown, formatDamageUnitLabel } from "@/utils/quantity";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { loadActiveAreaPriceMap } from "./area-pricing-api";
 import {
   computeDispatchTotals,
@@ -28,6 +31,7 @@ import {
   newDispatchIdempotencyKey,
   previewDispatchLine,
   previewSettledLine,
+  resolveDispatchLineQuantity,
   validateDispatchDraft,
   type DriverDispatchDraft,
   type DriverSaleLineInput,
@@ -286,7 +290,11 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
   function fillZeroReturns() {
     setDraft(previous => ({
       ...previous,
-      lines: previous.lines.map(line => ({ ...line, returnedQuantity: line.returnedQuantity.trim() === "" ? "0" : line.returnedQuantity })),
+      lines: previous.lines.map(line => ({
+        ...line,
+        returnedQuantity: line.returnedQuantity.trim() === "" ? "0" : line.returnedQuantity,
+        damagedQuantity: line.damagedQuantity.trim() === "" ? "0" : line.damagedQuantity,
+      })),
     }));
   }
 
@@ -315,6 +323,7 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
           totals,
         );
         setSaved(updated);
+        useLedgerStore.getState().markReportsDirty();
         setStage("saved");
         disablePrevention();
         if (router.canGoBack()) router.back();
@@ -322,6 +331,7 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
       } else {
         const created = await createDriverSale(draft, dispatchTotals!, requestId);
         setSaved(created);
+        useLedgerStore.getState().markReportsDirty();
         setStage("saved");
       }
     } catch (error) {
@@ -384,6 +394,10 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
             const areaPrice = activeAreaPrices?.get(product.id);
             const effectiveMinor = areaPrice ?? product.defaultSalePriceMinor;
             const source = areaPrice !== undefined ? "Area price" : draft.area ? (areaPriceLoading ? "Loading area price…" : "Default") : "Default";
+            if (product.piecesPerCrate !== null) {
+              const crateMinor = cratePriceMinor(effectiveMinor, product.piecesPerCrate);
+              return `${formatMoney(effectiveMinor, product.currency)} / pc · ${product.piecesPerCrate} pcs/crate${crateMinor !== null ? ` (${formatMoney(crateMinor, product.currency)}/crate)` : ""} · ${source}`;
+            }
             return `${formatMoney(effectiveMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""} · ${source}`;
           }}
           multiple
@@ -436,7 +450,13 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                     {item.productName}
                   </Text>
                   <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                    {item.dispatchedQuantity} {item.unit ?? "units"} × {formatMoney(item.saleUnitPriceMinor)}
+                    {formatCrateBreakdown({
+                      quantity: item.dispatchedQuantity,
+                      piecesPerCrate: item.piecesPerCrate,
+                      crateCount: item.crateCount,
+                      loosePieces: item.loosePieces,
+                      unit: item.unit,
+                    })} × {formatMoney(item.saleUnitPriceMinor)}
                   </Text>
                 </View>
                 <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
@@ -515,11 +535,17 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                       {line.productName}
                     </Text>
                     <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                      Dispatched {line.dispatchedQuantity} {line.unit ?? "units"} × ₹{line.saleUnitPrice}
+                      Dispatched {formatCrateBreakdown({
+                        quantity: (settledPreview ?? dispatchPreview)?.dispatchedQuantity ?? line.dispatchedQuantity,
+                        piecesPerCrate: line.piecesPerCrate,
+                        crateCount: (settledPreview ?? dispatchPreview)?.crateCount ?? null,
+                        loosePieces: (settledPreview ?? dispatchPreview)?.loosePieces ?? null,
+                        unit: line.unit,
+                      })} × ₹{line.saleUnitPrice}
                     </Text>
                     {settledPreview ? (
                       <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                        Returned {settledPreview.returnedQuantity} · Sold {settledPreview.soldQuantity}
+                        Good ret {settledPreview.returnedQuantity} · Damaged {settledPreview.damagedQuantity} · Sold {settledPreview.soldQuantity}
                       </Text>
                     ) : null}
                   </View>
@@ -543,9 +569,14 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
             >
               <SummaryRow label="Gross dispatch" value={formatMoney(settledTotals.grossTotalMinor)} />
               <SummaryRow
-                label="Returned value"
+                label="Good returns"
                 value={settledTotals.returnTotalMinor > 0 ? `−${formatMoney(settledTotals.returnTotalMinor)}` : formatMoney(0)}
                 tone={settledTotals.returnTotalMinor > 0 ? "accent" : "default"}
+              />
+              <SummaryRow
+                label="Damaged returns"
+                value={settledTotals.damageReturnTotalMinor > 0 ? `−${formatMoney(settledTotals.damageReturnTotalMinor)}` : formatMoney(0)}
+                tone={settledTotals.damageReturnTotalMinor > 0 ? "warning" : "default"}
               />
             </SummaryCard>
           ) : dispatchTotals ? (
@@ -747,8 +778,15 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
 
           {draft.lines.map(line => {
             const lineErrors = showErrors ? validation.lines[line.productId] : undefined;
+            const isCrate = line.piecesPerCrate !== null;
+            const resolvedQty = isCrate ? resolveDispatchLineQuantity(line) : null;
+            const parsedPriceMinor = parseMoneyMinor(line.saleUnitPrice);
+            const perCrateMinor = isCrate && parsedPriceMinor !== null
+              ? cratePriceMinor(parsedPriceMinor, line.piecesPerCrate!)
+              : null;
             const settledPreview = isFinalizedEdit ? previewSettledLine(line) : null;
             const dispatchPreview = !isFinalizedEdit ? previewDispatchLine(line) : null;
+            const unitText = isCrate ? formatDamageUnitLabel(line.unit, line.piecesPerCrate) : (line.unit ?? "units");
             return (
               <View
                 key={line.productId}
@@ -760,9 +798,16 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                     <Text className="text-body font-bold text-ink dark:text-ink-dark">
                       {line.productName}
                     </Text>
-                    <Text className="text-meta text-muted dark:text-muted-dark">
-                      Unit: {line.unit ?? "units"} · {priceSourceLabel(line.priceSource)}
-                    </Text>
+                    <View className="flex-row flex-wrap items-center gap-2">
+                      {isCrate ? (
+                        <StatusBadge label={`Crate · ${line.piecesPerCrate} pcs/crate`} tone="cobalt" tabular />
+                      ) : line.unit ? (
+                        <StatusBadge label={`Unit · ${line.unit}`} tone="neutral" />
+                      ) : null}
+                      <Text className="text-meta text-muted dark:text-muted-dark">
+                        {priceSourceLabel(line.priceSource)}
+                      </Text>
+                    </View>
                   </View>
                   <ActionButton
                     label="Remove"
@@ -774,21 +819,59 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                   />
                 </View>
 
-                <View className="flex-row gap-4">
-                  <View className="flex-1">
+                {isCrate ? (
+                  <View className="gap-4">
+                    <View className="flex-row items-start gap-4">
+                      <View className="flex-1">
+                        <FormField
+                          label="Crates"
+                          value={line.crateCount}
+                          onChangeText={crateCount => updateLine(line.productId, { crateCount })}
+                          placeholder="0"
+                          keyboardType="number-pad"
+                          error={lineErrors?.crateCount}
+                          testID={`dispatch-crates-${line.productId}`}
+                        />
+                      </View>
+                      <View className="flex-1">
+                        <FormField
+                          label="Loose pcs (opt.)"
+                          value={line.loosePieces}
+                          onChangeText={loosePieces => updateLine(line.productId, { loosePieces })}
+                          placeholder="0"
+                          keyboardType="number-pad"
+                          error={lineErrors?.loosePieces}
+                          testID={`dispatch-loose-${line.productId}`}
+                        />
+                      </View>
+                    </View>
+                    <View
+                      className="flex-row items-center justify-between gap-4 rounded-xl border border-line bg-surface px-4 py-2 dark:border-line-dark dark:bg-surface-dark"
+                      style={{ borderCurve: "continuous" }}
+                    >
+                      <Text className="text-meta font-medium text-muted dark:text-muted-dark">
+                        Total pieces
+                      </Text>
+                      <Text
+                        className={`text-body font-bold ${
+                          resolvedQty?.dispatchedQuantity ? "text-ink dark:text-ink-dark" : "text-muted dark:text-muted-dark"
+                        }`}
+                        style={tabularNums}
+                      >
+                        {resolvedQty?.dispatchedQuantity
+                          ? formatCrateBreakdown({
+                              quantity: resolvedQty.dispatchedQuantity,
+                              piecesPerCrate: line.piecesPerCrate,
+                              crateCount: resolvedQty.crateCount,
+                              loosePieces: resolvedQty.loosePieces,
+                              unit: line.unit,
+                            })
+                          : `1 crate = ${line.piecesPerCrate} pcs`}
+                      </Text>
+                    </View>
                     <FormField
-                      label="Dispatched qty"
-                      value={line.dispatchedQuantity}
-                      onChangeText={dispatchedQuantity => updateLine(line.productId, { dispatchedQuantity })}
-                      placeholder="0"
-                      keyboardType="decimal-pad"
-                      error={lineErrors?.dispatchedQuantity}
-                      testID={`dispatch-qty-${line.productId}`}
-                    />
-                  </View>
-                  <View className="flex-1">
-                    <FormField
-                      label="Sale price (₹)"
+                      label="Sale price per piece (₹)"
+                      hint={perCrateMinor !== null ? `${formatMoney(perCrateMinor)} per crate (${line.piecesPerCrate} pcs)` : undefined}
                       value={line.saleUnitPrice}
                       onChangeText={saleUnitPrice =>
                         updateLine(line.productId, { saleUnitPrice, priceSource: "manual" })
@@ -799,27 +882,68 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                       testID={`dispatch-price-${line.productId}`}
                     />
                   </View>
-                </View>
+                ) : (
+                  <View className="flex-row gap-4">
+                    <View className="flex-1">
+                      <FormField
+                        label="Dispatched qty"
+                        value={line.dispatchedQuantity}
+                        onChangeText={dispatchedQuantity => updateLine(line.productId, { dispatchedQuantity })}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                        error={lineErrors?.dispatchedQuantity}
+                        testID={`dispatch-qty-${line.productId}`}
+                      />
+                    </View>
+                    <View className="flex-1">
+                      <FormField
+                        label="Sale price (₹)"
+                        value={line.saleUnitPrice}
+                        onChangeText={saleUnitPrice =>
+                          updateLine(line.productId, { saleUnitPrice, priceSource: "manual" })
+                        }
+                        placeholder="0.00"
+                        keyboardType="decimal-pad"
+                        error={lineErrors?.saleUnitPrice}
+                        testID={`dispatch-price-${line.productId}`}
+                      />
+                    </View>
+                  </View>
+                )}
 
                 {isFinalizedEdit ? (
-                  <FormField
-                    label="Returned qty (good unsold)"
-                    value={line.returnedQuantity}
-                    onChangeText={returnedQuantity => updateLine(line.productId, { returnedQuantity })}
-                    placeholder="0"
-                    keyboardType="decimal-pad"
-                    hint="Enter 0 explicitly if every unit was sold."
-                    error={lineErrors?.returnedQuantity}
-                    testID={`dispatch-returned-${line.productId}`}
-                  />
+                  <View className="flex-row gap-4">
+                    <View className="flex-1">
+                      <FormField
+                        label={`Good ret (${unitText})`}
+                        value={line.returnedQuantity}
+                        onChangeText={returnedQuantity => updateLine(line.productId, { returnedQuantity })}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                        error={lineErrors?.returnedQuantity}
+                        testID={`dispatch-returned-${line.productId}`}
+                      />
+                    </View>
+                    <View className="flex-1">
+                      <FormField
+                        label={`Damaged (${unitText})`}
+                        value={line.damagedQuantity}
+                        onChangeText={damagedQuantity => updateLine(line.productId, { damagedQuantity })}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                        error={lineErrors?.damagedQuantity}
+                        testID={`dispatch-damaged-${line.productId}`}
+                      />
+                    </View>
+                  </View>
                 ) : null}
 
                 <View className="flex-row items-center justify-between gap-4 border-t border-line pt-4 dark:border-line-dark">
                   <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                     {settledPreview
-                      ? `Sold ${settledPreview.soldQuantity} ${line.unit ?? "units"} · Return ${formatMoney(settledPreview.returnAmountMinor)}`
+                      ? `Sold ${settledPreview.soldQuantity} ${unitText} · Good −${formatMoney(settledPreview.returnAmountMinor)}${settledPreview.damageReturnAmountMinor > 0 ? ` · Dmg −${formatMoney(settledPreview.damageReturnAmountMinor)}` : ""}`
                       : dispatchPreview
-                        ? "Gross dispatch value"
+                        ? isCrate ? `${dispatchPreview.dispatchedQuantity} pcs × ₹${line.saleUnitPrice}` : "Gross dispatch value"
                         : "Enter quantity & price"}
                   </Text>
                   <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
@@ -871,9 +995,14 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
           >
             <SummaryRow label="Gross dispatch" value={formatMoney(settledTotals.grossTotalMinor)} />
             <SummaryRow
-              label="Returned value"
+              label="Good returns"
               value={settledTotals.returnTotalMinor > 0 ? `−${formatMoney(settledTotals.returnTotalMinor)}` : formatMoney(0)}
               tone={settledTotals.returnTotalMinor > 0 ? "accent" : "default"}
+            />
+            <SummaryRow
+              label="Damaged returns"
+              value={settledTotals.damageReturnTotalMinor > 0 ? `−${formatMoney(settledTotals.damageReturnTotalMinor)}` : formatMoney(0)}
+              tone={settledTotals.damageReturnTotalMinor > 0 ? "warning" : "default"}
             />
           </SummaryCard>
         ) : dispatchTotals ? (

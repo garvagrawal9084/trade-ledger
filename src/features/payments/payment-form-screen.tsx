@@ -15,6 +15,7 @@ import { currentBusinessDate, formatBusinessDate, isBusinessDate } from "@/featu
 import { CatalogPicker } from "@/features/purchases/catalog-picker";
 import { suppliersApi } from "@/features/suppliers/api";
 import { errorMessage } from "@/services/api";
+import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney, moneyInput, parseMoneyMinor } from "@/utils/money";
@@ -216,6 +217,7 @@ export function PaymentFormScreen() {
         ...(notes.trim() ? { notes: notes.trim() } : {}),
       });
       setSaved(created);
+      useLedgerStore.getState().markReportsDirty();
       setStage("saved");
       disablePrevention();
     } catch (failure) {

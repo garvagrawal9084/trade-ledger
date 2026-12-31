@@ -30,23 +30,23 @@ export default function DriverDispatchesScreen() {
   const [response, setResponse] = useState<{
     status: "all" | DriverSaleStatus;
     page: number;
-    version: number;
     result: Awaited<ReturnType<typeof listDriverSales>>;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const result =
-    response?.status === status && response.page === page && response.version === reload
+    response?.status === status && response.page === page
       ? response.result
       : null;
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
+    setError(null);
     setRefreshing(true);
     listDriverSales(page, { status }, controller.signal)
       .then(value => {
         if (!controller.signal.aborted) {
-          setResponse({ status, page, version: reload, result: value });
+          setResponse({ status, page, result: value });
           setError(null);
         }
       })
@@ -57,6 +57,7 @@ export default function DriverDispatchesScreen() {
         if (!controller.signal.aborted) setRefreshing(false);
       });
     return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Manual refresh restarts the focused request.
   }, [page, status, reload]));
 
   return (
@@ -179,7 +180,7 @@ export default function DriverDispatchesScreen() {
           );
         }}
         ListEmptyComponent={
-          error ? (
+          !result && error ? (
             <StatePanel
               kind="error"
               title="Unable to load dispatches"

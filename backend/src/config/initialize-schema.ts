@@ -29,10 +29,29 @@ function previousPurchaseValidators(validator: ReturnType<typeof createCollectio
   return [withoutCrateFields, withoutSupplierGroups];
 }
 
-function previousDriverSaleValidator(validator: ReturnType<typeof createCollectionValidator>) {
+function previousDriverSaleValidators(validator: ReturnType<typeof createCollectionValidator>) {
+  const withoutPhase2AndCrates = structuredClone(validator);
+  delete withoutPhase2AndCrates.$jsonSchema.properties?.damageReturnTotalMinor;
+  const lineProps = withoutPhase2AndCrates.$jsonSchema.properties?.items?.items?.properties;
+  delete lineProps?.piecesPerCrate;
+  delete lineProps?.crateCount;
+  delete lineProps?.loosePieces;
+  delete lineProps?.damagedQuantity;
+  delete lineProps?.damageReturnAmountMinor;
+
+  const withoutAreaFields = structuredClone(withoutPhase2AndCrates);
+  delete withoutAreaFields.$jsonSchema.properties?.areaId;
+  delete withoutAreaFields.$jsonSchema.properties?.areaName;
+
+  return [withoutPhase2AndCrates, withoutAreaFields];
+}
+
+function previousAuditLogValidator(validator: ReturnType<typeof createCollectionValidator>) {
   const previous = structuredClone(validator);
-  delete previous.$jsonSchema.properties?.areaId;
-  delete previous.$jsonSchema.properties?.areaName;
+  const entityType = previous.$jsonSchema.properties?.entityType as { enum?: string[] } | undefined;
+  if (entityType?.enum) {
+    entityType.enum = entityType.enum.filter(value => value !== "damageHandover");
+  }
   return previous;
 }
 
@@ -73,7 +92,14 @@ export async function initializeDatabaseSchema() {
       await database.command({ collMod: name, validator, validationAction: "error", validationLevel: "strict" });
       current = await database.listCollections({ name }, { nameOnly: false }).next();
     }
-    if (name === "driverSales" && current && isDeepStrictEqual(current.options?.validator, previousDriverSaleValidator(validator)) &&
+    if (name === "driverSales" && current &&
+      previousDriverSaleValidators(validator).some(previous => isDeepStrictEqual(currentValidator, previous)) &&
+      (current.options?.validationAction ?? "error") === "error" && (current.options?.validationLevel ?? "strict") === "strict") {
+      await database.command({ collMod: name, validator, validationAction: "error", validationLevel: "strict" });
+      current = await database.listCollections({ name }, { nameOnly: false }).next();
+    }
+    if (name === "auditLogs" && current &&
+      isDeepStrictEqual(currentValidator, previousAuditLogValidator(validator)) &&
       (current.options?.validationAction ?? "error") === "error" && (current.options?.validationLevel ?? "strict") === "strict") {
       await database.command({ collMod: name, validator, validationAction: "error", validationLevel: "strict" });
       current = await database.listCollections({ name }, { nameOnly: false }).next();

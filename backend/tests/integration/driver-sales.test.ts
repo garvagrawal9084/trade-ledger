@@ -291,6 +291,18 @@ test("driver dispatches support areas, idempotency, edit while open and finalize
   assert.equal(firstRetry.status, 201);
   assert.equal(firstRetry.body.data.status, "finalized");
 
+  // The sales-only and combined reports agree and preserve saved product and driver names.
+  const [salesReport, combinedReport] = await Promise.all([
+    request("/reports/sales?businessDate=2026-12-30"),
+    request("/reports/daily?businessDate=2026-12-30"),
+  ]);
+  assert.equal(salesReport.status, 200);
+  assert.equal(combinedReport.status, 200);
+  assert.deepEqual(salesReport.body.data.sales, combinedReport.body.data.sales);
+  assert.equal(salesReport.body.data.sales.finalizedCount, 2);
+  assert.ok(salesReport.body.data.salesProducts.some((row: { name: string }) => row.name === "Brown Bread"));
+  assert.ok(salesReport.body.data.drivers.some((row: { driverName: string }) => row.driverName === "Suresh"));
+
   // Cancel invoice writes audit log and blocks further edits/cancels.
   const cancelRes = await request(`/driver-sales/${second.id}/cancel`, "POST", {
     reason: "Entered wrong day",

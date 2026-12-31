@@ -39,7 +39,7 @@ function printHtmlOnWeb(html: string): Promise<PrintResult> {
       const frameWindow = iframe.contentWindow;
       if (!frameWindow) {
         cleanup();
-        reject(new Error("Unable to prepare the invoice for printing."));
+        reject(new Error("Unable to prepare the document for printing."));
         return;
       }
       const timer = window.setTimeout(cleanup, 60_000);
@@ -66,7 +66,7 @@ function printHtmlOnWeb(html: string): Promise<PrintResult> {
 
     iframe.onerror = () => {
       cleanup();
-      reject(new Error("Unable to load the invoice print preview."));
+      reject(new Error("Unable to load the document print preview."));
     };
 
     iframe.srcdoc = html;

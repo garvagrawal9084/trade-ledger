@@ -50,14 +50,27 @@ export function sumMinorAmounts(values: readonly number[]): number {
   );
 }
 
-export function subtractQuantity(left: string, right: string): string {
+export function addQuantity(left: string, right: string): string {
+  const a = parseDecimalParts(left);
+  const b = parseDecimalParts(right);
+  const exponent = Math.min(a.exponent, b.exponent);
+  const leftInt = a.coefficient * 10n ** BigInt(a.exponent - exponent);
+  const rightInt = b.coefficient * 10n ** BigInt(b.exponent - exponent);
+  return formatDecimalParts(leftInt + rightInt, exponent);
+}
+
+export function subtractQuantity(
+  left: string,
+  right: string,
+  message = "Returned quantity cannot exceed the dispatched quantity.",
+): string {
   const a = parseDecimalParts(left);
   const b = parseDecimalParts(right);
   const exponent = Math.min(a.exponent, b.exponent);
   const leftInt = a.coefficient * 10n ** BigInt(a.exponent - exponent);
   const rightInt = b.coefficient * 10n ** BigInt(b.exponent - exponent);
   if (rightInt > leftInt) {
-    throw new Error("Returned quantity cannot exceed the dispatched quantity.");
+    throw new Error(message);
   }
   return formatDecimalParts(leftInt - rightInt, exponent);
 }
@@ -77,18 +90,36 @@ export function calculateSettledLineAmounts(
   dispatchedQuantity: string,
   returnedQuantity: string,
   saleUnitPriceMinor: number,
+  damagedQuantity = "0",
 ) {
   const dispatch = calculateDispatchLineAmounts(dispatchedQuantity, saleUnitPriceMinor);
-  const soldQuantity = subtractQuantity(dispatchedQuantity, returnedQuantity);
+  const totalReturned = addQuantity(returnedQuantity, damagedQuantity);
+  const soldQuantity = subtractQuantity(
+    dispatchedQuantity,
+    totalReturned,
+    "Good and damaged returns together cannot exceed the dispatched quantity.",
+  );
   const retParts = parseDecimalParts(returnedQuantity);
-  const denominator = 10n ** BigInt(-retParts.exponent);
-  const returnAmountMinor = toMinor(roundHalfUp(retParts.coefficient * BigInt(saleUnitPriceMinor), denominator));
+  const retDenominator = 10n ** BigInt(-retParts.exponent);
+  const rawReturnMinor = toMinor(roundHalfUp(retParts.coefficient * BigInt(saleUnitPriceMinor), retDenominator));
+  const returnAmountMinor = Math.min(rawReturnMinor, dispatch.grossAmountMinor);
+
+  const dmgParts = parseDecimalParts(damagedQuantity);
+  let damageReturnAmountMinor = 0;
+  if (dmgParts.coefficient > 0n) {
+    const dmgDenominator = 10n ** BigInt(-dmgParts.exponent);
+    const rawDamageMinor = toMinor(roundHalfUp(dmgParts.coefficient * BigInt(saleUnitPriceMinor), dmgDenominator));
+    damageReturnAmountMinor = Math.min(rawDamageMinor, dispatch.grossAmountMinor - returnAmountMinor);
+  }
+
   return {
     dispatchedQuantity: dispatch.dispatchedQuantity,
     returnedQuantity,
+    damagedQuantity,
     soldQuantity,
     grossAmountMinor: dispatch.grossAmountMinor,
     returnAmountMinor,
-    netSalesAmountMinor: dispatch.grossAmountMinor - returnAmountMinor,
+    damageReturnAmountMinor,
+    netSalesAmountMinor: dispatch.grossAmountMinor - returnAmountMinor - damageReturnAmountMinor,
   };
 }

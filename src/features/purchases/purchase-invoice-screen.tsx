@@ -11,6 +11,7 @@ import { SummaryCard, SummaryRow } from "@/components/ui/summary-card";
 import type { MasterRecord } from "@/features/master-data/api";
 import { suppliersApi } from "@/features/suppliers/api";
 import { errorMessage } from "@/services/api";
+import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
@@ -237,6 +238,7 @@ export function PurchaseInvoiceScreen() {
     setStage("review");
     try {
       setSaved(await createPurchase(draft, totals, requestId));
+      useLedgerStore.getState().markReportsDirty();
       setStage("saved");
     } catch (error) { setSaveError(errorMessage(error)); }
     finally { lock.current = false; setSaving(false); }

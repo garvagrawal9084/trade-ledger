@@ -1,6 +1,7 @@
-import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { Link, router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { SymbolView } from "expo-symbols";
 import { useCallback, useRef, useState } from "react";
-import { RefreshControl, ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
 import { AmbientBackdrop } from "@/components/ui/ambient-backdrop";
@@ -12,6 +13,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { SummaryCard, SummaryRow } from "@/components/ui/summary-card";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import {
+  addQuantity,
   calculateSettledLineAmounts,
   sumMinorAmounts,
 } from "@/features/sales/draft";
@@ -22,10 +24,11 @@ import {
   type DriverSaleDetail,
 } from "@/features/sales/driver-sale-api";
 import { errorMessage } from "@/services/api";
+import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
-import { parseQuantity, quantityAtMost } from "@/utils/quantity";
+import { formatCrateBreakdown, formatDamageUnitLabel, parseQuantity, quantityAtMost } from "@/utils/quantity";
 
 function formatTimestamp(iso: string) {
   const date = new Date(iso);
@@ -40,6 +43,10 @@ function formatTimestamp(iso: string) {
   }).format(date);
 }
 
+function isPositiveQuantity(value: string | null | undefined) {
+  return typeof value === "string" && value.trim() !== "" && !/^0+(?:\.0+)?$/.test(value.trim());
+}
+
 export default function DriverDispatchDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
@@ -47,8 +54,10 @@ export default function DriverDispatchDetailScreen() {
   const [sale, setSale] = useState<DriverSaleDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [reload, setReload] = useState(0);
 
   const [returnedInputs, setReturnedInputs] = useState<Record<string, string>>({});
+  const [damagedInputs, setDamagedInputs] = useState<Record<string, string>>({});
   const [showSettleErrors, setShowSettleErrors] = useState(false);
   const [settleError, setSettleError] = useState<string | null>(null);
   const [settling, setSettling] = useState(false);
@@ -68,11 +77,14 @@ export default function DriverDispatchDetailScreen() {
           setRefreshing(false);
           if (lastVersion.current !== value.version) {
             lastVersion.current = value.version;
-            const nextInputs: Record<string, string> = {};
+            const nextReturned: Record<string, string> = {};
+            const nextDamaged: Record<string, string> = {};
             for (const item of value.items) {
-              nextInputs[item.productId] = item.returnedQuantity ?? "";
+              nextReturned[item.productId] = item.returnedQuantity ?? "";
+              nextDamaged[item.productId] = item.damagedQuantity ?? "0";
             }
-            setReturnedInputs(nextInputs);
+            setReturnedInputs(nextReturned);
+            setDamagedInputs(nextDamaged);
             setShowSettleErrors(false);
             setSettleError(null);
           }
@@ -88,18 +100,27 @@ export default function DriverDispatchDetailScreen() {
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
+    setError(null);
     loadSale(controller.signal);
     return () => controller.abort();
-  }, [loadSale]));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Manual refresh restarts the focused request.
+  }, [loadSale, reload]));
 
   function refresh() {
     setRefreshing(true);
-    loadSale();
+    setReload(value => value + 1);
   }
 
   function fillAllSold() {
     if (!sale) return;
     setReturnedInputs(previous => {
+      const next = { ...previous };
+      for (const item of sale.items) {
+        if ((next[item.productId] ?? "").trim() === "") next[item.productId] = "0";
+      }
+      return next;
+    });
+    setDamagedInputs(previous => {
       const next = { ...previous };
       for (const item of sale.items) {
         if ((next[item.productId] ?? "").trim() === "") next[item.productId] = "0";
@@ -114,14 +135,18 @@ export default function DriverDispatchDetailScreen() {
     setShowSettleErrors(true);
     setSettleError(null);
 
-    const payloadItems: { productId: string; returnedQuantity: string }[] = [];
+    const payloadItems: { productId: string; returnedQuantity: string; damagedQuantity: string }[] = [];
     for (const item of sale.items) {
-      const raw = returnedInputs[item.productId] ?? "";
-      const returned = parseQuantity(raw);
-      if (returned === null || !quantityAtMost(returned, item.dispatchedQuantity)) {
+      const returned = parseQuantity(returnedInputs[item.productId] ?? "");
+      const damaged = parseQuantity(damagedInputs[item.productId] ?? "");
+      if (
+        returned === null ||
+        damaged === null ||
+        !quantityAtMost(addQuantity(returned, damaged), item.dispatchedQuantity)
+      ) {
         return;
       }
-      payloadItems.push({ productId: item.productId, returnedQuantity: returned });
+      payloadItems.push({ productId: item.productId, returnedQuantity: returned, damagedQuantity: damaged });
     }
 
     setSettling(true);
@@ -129,6 +154,7 @@ export default function DriverDispatchDetailScreen() {
       const updated = await settleDriverSale(sale.id, sale.version, payloadItems);
       lastVersion.current = updated.version;
       setSale(updated);
+      useLedgerStore.getState().markReportsDirty();
       setShowSettleErrors(false);
     } catch (failure) {
       setSettleError(errorMessage(failure));
@@ -150,6 +176,7 @@ export default function DriverDispatchDetailScreen() {
       const updated = await cancelDriverSale(sale.id, trimmed, sale.version);
       lastVersion.current = updated.version;
       setSale(updated);
+      useLedgerStore.getState().markReportsDirty();
       setShowCancelForm(false);
       setCancelReason("");
     } catch (failure) {
@@ -175,20 +202,25 @@ export default function DriverDispatchDetailScreen() {
   const isFinalized = sale.status === "finalized";
   const isCancelled = sale.status === "cancelled";
 
-  // Live preview while entering returned quantities on an open dispatch.
+  // Live preview while entering good & damaged returned quantities on an open dispatch.
   const linePreviews = new Map<string, ReturnType<typeof calculateSettledLineAmounts>>();
   let previewAllValid = isDispatched && sale.items.length > 0;
   if (isDispatched) {
     for (const item of sale.items) {
-      const parsed = parseQuantity(returnedInputs[item.productId] ?? "");
-      if (parsed === null || !quantityAtMost(parsed, item.dispatchedQuantity)) {
+      const returned = parseQuantity(returnedInputs[item.productId] ?? "");
+      const damaged = parseQuantity(damagedInputs[item.productId] ?? "");
+      if (
+        returned === null ||
+        damaged === null ||
+        !quantityAtMost(addQuantity(returned, damaged), item.dispatchedQuantity)
+      ) {
         previewAllValid = false;
         continue;
       }
       try {
         linePreviews.set(
           item.productId,
-          calculateSettledLineAmounts(item.dispatchedQuantity, parsed, item.saleUnitPriceMinor),
+          calculateSettledLineAmounts(item.dispatchedQuantity, returned, item.saleUnitPriceMinor, damaged),
         );
       } catch {
         previewAllValid = false;
@@ -201,10 +233,16 @@ export default function DriverDispatchDetailScreen() {
   const previewReturn = previewAllValid
     ? sumMinorAmounts(sale.items.map(item => linePreviews.get(item.productId)!.returnAmountMinor))
     : null;
+  const previewDamage = previewAllValid
+    ? sumMinorAmounts(sale.items.map(item => linePreviews.get(item.productId)!.damageReturnAmountMinor))
+    : null;
   const previewNet = previewAllValid
     ? sumMinorAmounts(sale.items.map(item => linePreviews.get(item.productId)!.netSalesAmountMinor))
     : null;
 
+  const hasPendingDamageHandover =
+    isFinalized && sale.items.some(item => isPositiveQuantity(item.remainingDamageQuantity));
+  const hasActiveHandovers = sale.handovers.some(entry => entry.status === "recorded");
   const cancellationEntry = sale.auditLogs.find(entry => entry.action === "cancelled");
 
   return (
@@ -258,13 +296,25 @@ export default function DriverDispatchDetailScreen() {
         />
 
         {!isCancelled ? (
-          <ActionButton
-            label="Edit invoice"
-            subtle
-            icon={{ ios: "pencil", android: "edit", web: "edit" }}
-            onPress={() => router.push({ pathname: "/sales/dispatches/edit/[id]", params: { id: sale.id } })}
-            testID="edit-driver-invoice"
-          />
+          <View className="flex-row gap-4">
+            <ActionButton
+              label="Edit invoice"
+              subtle
+              icon={{ ios: "pencil", android: "edit", web: "edit" }}
+              onPress={() => router.push({ pathname: "/sales/dispatches/edit/[id]", params: { id: sale.id } })}
+              testID="edit-driver-invoice"
+              style={{ flex: 1 }}
+            />
+            {hasPendingDamageHandover ? (
+              <ActionButton
+                label="Hand over damaged"
+                warm
+                icon={{ ios: "arrow.uturn.left.circle", android: "assignment_return", web: "assignment_return" }}
+                onPress={() => router.push({ pathname: "/sales/damage-handovers/new", params: { driverSaleId: sale.id } })}
+                testID="handover-damaged-from-dispatch"
+              />
+            ) : null}
+          </View>
         ) : null}
 
         {isCancelled && cancellationEntry ? (
@@ -302,20 +352,27 @@ export default function DriverDispatchDetailScreen() {
               />
             </View>
             <Text className="px-1 text-meta text-muted dark:text-muted-dark">
-              Enter unsold good bread returned for each product. Type 0 explicitly if everything was sold. Damaged returns will be added in Phase 2.
+              Enter unsold good returns and damaged returns collected from retailers. Type 0 explicitly if everything was sold.
             </Text>
 
             {sale.items.map(item => {
-              const raw = returnedInputs[item.productId] ?? "";
-              const parsed = parseQuantity(raw);
-              let lineError: string | undefined;
+              const rawRet = returnedInputs[item.productId] ?? "";
+              const rawDmg = damagedInputs[item.productId] ?? "";
+              const parsedRet = parseQuantity(rawRet);
+              const parsedDmg = parseQuantity(rawDmg);
+              const unitText = item.piecesPerCrate != null
+                ? formatDamageUnitLabel(item.unit, item.piecesPerCrate)
+                : (item.unit ?? "units");
+              let retError: string | undefined;
+              let dmgError: string | undefined;
               if (showSettleErrors) {
-                if (parsed === null) lineError = "Enter returned quantity (0 if all sold).";
-                else if (!quantityAtMost(parsed, item.dispatchedQuantity)) {
-                  lineError = "Returns cannot exceed the dispatched quantity.";
-                }
-              } else if (parsed !== null && !quantityAtMost(parsed, item.dispatchedQuantity)) {
-                lineError = "Returns cannot exceed the dispatched quantity.";
+                if (parsedRet === null) retError = "Enter good returned qty (0 if all sold).";
+                if (parsedDmg === null) dmgError = "Enter damaged qty (0 if none).";
+              }
+              if (parsedRet !== null && parsedDmg !== null && !quantityAtMost(addQuantity(parsedRet, parsedDmg), item.dispatchedQuantity)) {
+                dmgError = `Good + damaged cannot exceed ${item.dispatchedQuantity} ${unitText}.`;
+              } else if (parsedRet !== null && !quantityAtMost(parsedRet, item.dispatchedQuantity)) {
+                retError = "Returns cannot exceed the dispatched quantity.";
               }
               const preview = linePreviews.get(item.productId);
 
@@ -331,7 +388,7 @@ export default function DriverDispatchDetailScreen() {
                         {item.productName}
                       </Text>
                       <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                        Dispatched {item.dispatchedQuantity} {item.unit ?? "units"} × {formatMoney(item.saleUnitPriceMinor)}
+                        Dispatched {formatCrateBreakdown(item)} × {formatMoney(item.saleUnitPriceMinor)}
                       </Text>
                     </View>
                     <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
@@ -339,23 +396,42 @@ export default function DriverDispatchDetailScreen() {
                     </Text>
                   </View>
 
-                  <FormField
-                    label={`Returned qty (${item.unit ?? "units"})`}
-                    value={raw}
-                    onChangeText={value => {
-                      setReturnedInputs(previous => ({ ...previous, [item.productId]: value }));
-                      setSettleError(null);
-                    }}
-                    placeholder="Enter 0 or returned qty"
-                    keyboardType="decimal-pad"
-                    error={lineError}
-                    testID={`settle-return-${item.productId}`}
-                  />
+                  <View className="flex-row gap-4">
+                    <View className="flex-1">
+                      <FormField
+                        label={`Good ret (${unitText})`}
+                        value={rawRet}
+                        onChangeText={value => {
+                          setReturnedInputs(previous => ({ ...previous, [item.productId]: value }));
+                          setSettleError(null);
+                        }}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                        error={retError}
+                        testID={`settle-return-${item.productId}`}
+                      />
+                    </View>
+                    <View className="flex-1">
+                      <FormField
+                        label={`Damaged (${unitText})`}
+                        value={rawDmg}
+                        onChangeText={value => {
+                          setDamagedInputs(previous => ({ ...previous, [item.productId]: value }));
+                          setSettleError(null);
+                        }}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                        error={dmgError}
+                        testID={`settle-damage-${item.productId}`}
+                      />
+                    </View>
+                  </View>
 
                   {preview ? (
                     <View className="flex-row items-center justify-between gap-4 border-t border-line pt-4 dark:border-line-dark">
-                      <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                        Sold {preview.soldQuantity} {item.unit ?? "units"} · Return −{formatMoney(preview.returnAmountMinor)}
+                      <Text className="min-w-0 flex-1 text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                        Sold {preview.soldQuantity} {unitText} · Good −{formatMoney(preview.returnAmountMinor)}
+                        {preview.damageReturnAmountMinor > 0 ? ` · Dmg −${formatMoney(preview.damageReturnAmountMinor)}` : ""}
                       </Text>
                       <Text className="text-body font-bold text-accent dark:text-accent-dark" style={tabularNums}>
                         {formatMoney(preview.netSalesAmountMinor)}
@@ -379,6 +455,11 @@ export default function DriverDispatchDetailScreen() {
                 label="Good returns"
                 value={previewReturn !== null ? (previewReturn > 0 ? `−${formatMoney(previewReturn)}` : formatMoney(0)) : "Pending"}
                 tone={previewReturn === null ? "warning" : previewReturn > 0 ? "accent" : "default"}
+              />
+              <SummaryRow
+                label="Damaged returns (retailer)"
+                value={previewDamage !== null ? (previewDamage > 0 ? `−${formatMoney(previewDamage)}` : formatMoney(0)) : "Pending"}
+                tone={previewDamage === null ? "warning" : previewDamage > 0 ? "warning" : "default"}
               />
             </SummaryCard>
 
@@ -415,36 +496,67 @@ export default function DriverDispatchDetailScreen() {
               className="overflow-hidden rounded-2xl border border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
               style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
             >
-              {sale.items.map((item, index) => (
-                <View
-                  key={item.productId}
-                  className={`flex-row items-start justify-between gap-4 px-4 py-4 ${
-                    index < sale.items.length - 1 ? "border-b border-line dark:border-line-dark" : ""
-                  }`}
-                >
-                  <View className="min-w-0 flex-1 gap-1">
-                    <Text className="text-body font-semibold text-ink dark:text-ink-dark">
-                      {item.productName}
-                    </Text>
-                    <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                      Sent {item.dispatchedQuantity} · Ret {item.returnedQuantity ?? "—"} · Sold {item.soldQuantity ?? "—"} {item.unit ?? "units"}
-                    </Text>
-                    <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                      {formatMoney(item.saleUnitPriceMinor)} / {item.unit ?? "unit"}
-                    </Text>
-                  </View>
-                  <View className="items-end gap-1">
-                    <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
-                      {formatMoney((isFinalized ? item.netSalesAmountMinor : item.grossAmountMinor) ?? 0)}
-                    </Text>
-                    {item.returnAmountMinor !== null && item.returnAmountMinor > 0 ? (
-                      <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                        Ret −{formatMoney(item.returnAmountMinor)}
-                      </Text>
+              {sale.items.map((item, index) => {
+                const unitText = item.piecesPerCrate != null
+                  ? formatDamageUnitLabel(item.unit, item.piecesPerCrate)
+                  : (item.unit ?? "units");
+                const hasDamage = isPositiveQuantity(item.damagedQuantity);
+                const pendingHandover = isPositiveQuantity(item.remainingDamageQuantity);
+                const handedOver = isPositiveQuantity(item.handedOverQuantity);
+
+                return (
+                  <View
+                    key={item.productId}
+                    className={`gap-2 px-4 py-4 ${
+                      index < sale.items.length - 1 ? "border-b border-line dark:border-line-dark" : ""
+                    }`}
+                  >
+                    <View className="flex-row items-start justify-between gap-4">
+                      <View className="min-w-0 flex-1 gap-1">
+                        <Text className="text-body font-semibold text-ink dark:text-ink-dark">
+                          {item.productName}
+                        </Text>
+                        <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                          Sent {formatCrateBreakdown(item)}
+                        </Text>
+                        <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                          Good ret {item.returnedQuantity ?? "—"} · Dmg {item.damagedQuantity ?? "0"} · Sold {item.soldQuantity ?? "—"} {unitText}
+                        </Text>
+                        <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                          {formatMoney(item.saleUnitPriceMinor)} / {item.piecesPerCrate != null ? "pc" : (item.unit ?? "unit")}
+                        </Text>
+                      </View>
+                      <View className="items-end gap-1">
+                        <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                          {formatMoney((isFinalized ? item.netSalesAmountMinor : item.grossAmountMinor) ?? 0)}
+                        </Text>
+                        {item.returnAmountMinor !== null && item.returnAmountMinor > 0 ? (
+                          <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                            Good −{formatMoney(item.returnAmountMinor)}
+                          </Text>
+                        ) : null}
+                        {item.damageReturnAmountMinor !== null && item.damageReturnAmountMinor > 0 ? (
+                          <Text className="text-meta text-warning dark:text-warning-dark" style={tabularNums}>
+                            Dmg −{formatMoney(item.damageReturnAmountMinor)}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+                    {hasDamage ? (
+                      <View className="flex-row flex-wrap gap-2">
+                        {handedOver ? (
+                          <StatusBadge label={`Handed over ${item.handedOverQuantity} ${unitText}`} tone="accent" tabular />
+                        ) : null}
+                        {pendingHandover ? (
+                          <StatusBadge label={`Pending handover ${item.remainingDamageQuantity} ${unitText}`} tone="warning" tabular />
+                        ) : (
+                          <StatusBadge label="All damaged handed over" tone="accent" />
+                        )}
+                      </View>
                     ) : null}
                   </View>
-                </View>
-              ))}
+                );
+              })}
             </View>
 
             <SummaryCard
@@ -457,14 +569,65 @@ export default function DriverDispatchDetailScreen() {
               ) : null}
               {sale.returnTotalMinor !== null ? (
                 <SummaryRow
-                  label="Returned value"
+                  label="Good returns"
                   value={sale.returnTotalMinor > 0 ? `−${formatMoney(sale.returnTotalMinor)}` : formatMoney(0)}
                   tone={sale.returnTotalMinor > 0 ? "accent" : "default"}
+                />
+              ) : null}
+              {sale.damageReturnTotalMinor !== null && sale.damageReturnTotalMinor > 0 ? (
+                <SummaryRow
+                  label="Damaged returns (retailer)"
+                  value={`−${formatMoney(sale.damageReturnTotalMinor)}`}
+                  tone="warning"
                 />
               ) : null}
             </SummaryCard>
           </View>
         )}
+
+        {sale.handovers.length > 0 ? (
+          <FormSection title="Supplier damage handovers">
+            {sale.handovers.map((handover, index) => (
+              <Link
+                key={handover.id}
+                href={{ pathname: "/sales/damage-handovers/[id]", params: { id: handover.id } }}
+                asChild
+              >
+                <Pressable
+                  accessibilityRole="link"
+                  className={`flex-row items-center justify-between gap-4 active:opacity-75 ${
+                    index < sale.handovers.length - 1 ? "border-b border-line pb-4 dark:border-line-dark" : ""
+                  }`}
+                >
+                  <View className="min-w-0 flex-1 gap-1">
+                    <View className="flex-row items-center gap-2">
+                      <Text className="text-body font-semibold text-ink dark:text-ink-dark">
+                        {handover.handoverNumber}
+                      </Text>
+                      <StatusBadge
+                        label={handover.status === "cancelled" ? "Cancelled" : "Recorded"}
+                        tone={handover.status === "cancelled" ? "danger" : "accent"}
+                      />
+                    </View>
+                    <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                      {handover.supplierName} · {formatBusinessDate(handover.businessDate)}
+                    </Text>
+                  </View>
+                  <View className="flex-row items-center gap-2">
+                    <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                      {formatMoney(handover.creditMinor)}
+                    </Text>
+                    <SymbolView
+                      name={{ ios: "chevron.right", android: "chevron_right", web: "chevron_right" }}
+                      size={14}
+                      tintColor={colors.muted}
+                    />
+                  </View>
+                </Pressable>
+              </Link>
+            ))}
+          </FormSection>
+        ) : null}
 
         {sale.auditLogs.length > 0 ? (
           <FormSection title="Edit & cancellation history">
@@ -502,6 +665,7 @@ export default function DriverDispatchDetailScreen() {
             <FormSection title="Cancel this invoice">
               <Text className="text-body text-muted dark:text-muted-dark">
                 Cancelling keeps this record in history for auditing and excludes it from sales totals.
+                {hasActiveHandovers ? " Cancel linked supplier damage handovers first." : ""}
               </Text>
               <FormField
                 label="Cancellation reason"

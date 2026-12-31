@@ -96,20 +96,30 @@ async function enrichPayment(payment: PaymentLean, session?: mongoose.ClientSess
   const purchaseIds = payment.allocations.map(entry => entry.purchaseId);
   const supplierId = payment.supplierId?.toString() ?? null;
 
-  const purchases = purchaseIds.length
-    ? await Purchase.find({ _id: { $in: purchaseIds } }).session(session ?? null).lean<PurchaseLean[]>()
+  const purchasesQuery = purchaseIds.length
+    ? Purchase.find({ _id: { $in: purchaseIds } })
+      .select("invoiceNumber businessDate status currency supplierId supplierInvoiceNumber suppliers netTotalMinor")
+      .session(session ?? null)
+      .lean<PurchaseLean[]>()
     : [];
-  const credits = purchaseIds.length && supplierId
-    ? await PurchaseCredit.find({ purchaseId: { $in: purchaseIds }, supplierId: new Types.ObjectId(supplierId) })
+  const creditsQuery = purchaseIds.length && supplierId
+    ? PurchaseCredit.find({ purchaseId: { $in: purchaseIds }, supplierId: new Types.ObjectId(supplierId) })
+      .select("purchaseId supplierId payableMinor")
       .session(session ?? null)
       .lean<CreditLean[]>()
     : [];
-  const cancellationAudit = payment.status === "cancelled"
-    ? await AuditLog.findOne({ entityType: "payment", entityId: payment._id, action: "cancelled" })
+  const auditQuery = payment.status === "cancelled"
+    ? AuditLog.findOne({ entityType: "payment", entityId: payment._id, action: "cancelled" })
       .sort({ createdAt: -1 })
+      .select("reason createdAt")
       .session(session ?? null)
       .lean<AuditLean>()
     : null;
+
+  // Transaction operations must stay sequential on their shared session.
+  const [purchases, credits, cancellationAudit] = session
+    ? [await purchasesQuery, await creditsQuery, await auditQuery] as const
+    : await Promise.all([purchasesQuery, creditsQuery, auditQuery]);
 
   const purchaseMap = new Map(purchases.map(purchase => [purchase._id.toString(), purchase]));
   const creditMap = new Map(credits.map(credit => [credit.purchaseId.toString(), credit]));

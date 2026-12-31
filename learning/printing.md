@@ -20,6 +20,9 @@ Building PDFs from HTML gives us one reusable, print-safe layout system for ther
   - On **Android** and **Web**, CSS `@page { size: ...; margin: ...; }` controls dimensions and margins.
   - On **Web**, `expo-print` simply runs `window.print()` on the entire host page, so `print-actions.ts` injects the invoice HTML into an isolated hidden `<iframe>` (`srcDoc`) and calls `iframe.contentWindow.print()`.
 - `src/features/printing/invoice-paper-preview.tsx`: Shows a sandboxed `<iframe sandbox="">` preview on web and a faithful React Native paper preview on mobile without adding a WebView dependency.
+- `src/features/printing/transaction-documents.ts`: Converts saved payment receipts and driver dispatches into A4 document data. For a pending dispatch, the return and net sales columns display "Pending" until settlement has been saved. Cancelled transactions display their original amounts and an exclusion notice.
+- `src/features/printing/a4-document-html.ts`: Uses one escaped, print-safe HTML template for receipts, driver statements and daily reports, with page-break-safe rows and repeating table headers.
+- `src/features/printing/a4-print-actions.tsx`: Provides print and PDF buttons with a shared action lock and result messages. The transaction previews and date-specific report screens disable exports until the current records have loaded successfully.
 
 ## Practical example
 
@@ -38,6 +41,15 @@ const html = buildPurchaseInvoiceHtml(invoice, settings, preset, {
 });
 await downloadInvoicePdf(html, preset, hints, formatPrintFilename(invoice.invoiceNumber, preset.id));
 ```
+
+For a saved payment or driver statement, the preview and print job can share one document description.
+
+```ts
+const document = paymentReceiptDocument(receipt);
+const html = buildA4DocumentHtml(document, settings);
+```
+
+The receipt's allocation rows and amount total come from the saved record. The same A4 renderer receives each daily report's summary tables and breakdowns, so the selected date and report scope carry through to its PDF. Native system printing and PDF sharing work through compatible print services, while direct Bluetooth/USB ESC-POS communication requires a separate hardware integration.
 
 ## Safety and data integrity
 

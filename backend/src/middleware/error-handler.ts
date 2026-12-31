@@ -22,7 +22,9 @@ function toApiError(error: unknown): ApiError {
   if (
     error instanceof mongoose.mongo.MongoNetworkError ||
     error instanceof mongoose.mongo.MongoServerSelectionError ||
-    error instanceof mongoose.Error.MongooseServerSelectionError
+    error instanceof mongoose.Error.MongooseServerSelectionError ||
+    error instanceof mongoose.mongo.MongoOperationTimeoutError ||
+    (error instanceof Error && error.name === "MongoWaitQueueTimeoutError")
   ) {
     return new ApiError(503, "DATABASE_UNAVAILABLE", "The database is temporarily unavailable.");
   }

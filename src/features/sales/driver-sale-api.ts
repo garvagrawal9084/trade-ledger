@@ -22,6 +22,7 @@ export type DriverSaleSummary = {
   itemCount: number;
   grossTotalMinor: number | null;
   returnTotalMinor: number | null;
+  damageReturnTotalMinor: number | null;
   netSalesTotalMinor: number | null;
   version: number;
   createdAt: string;
@@ -32,13 +33,31 @@ export type DriverSaleLineDetail = {
   productId: string;
   productName: string;
   unit: string | null;
+  piecesPerCrate: number | null;
+  crateCount: number | null;
+  loosePieces: number | null;
   saleUnitPriceMinor: number;
   dispatchedQuantity: string;
   returnedQuantity: string | null;
+  damagedQuantity: string | null;
   soldQuantity: string | null;
   grossAmountMinor: number | null;
   returnAmountMinor: number | null;
+  damageReturnAmountMinor: number | null;
   netSalesAmountMinor: number | null;
+  handedOverQuantity: string;
+  remainingDamageQuantity: string | null;
+};
+
+export type DriverSaleHandoverRef = {
+  id: string;
+  handoverNumber: string;
+  businessDate: string;
+  supplierId: string;
+  supplierName: string;
+  status: "recorded" | "cancelled";
+  creditMinor: number;
+  items: { productId: string; productName: string; quantity: string; creditMinor: number }[];
 };
 
 export type DriverSaleAuditEntry = {
@@ -51,6 +70,7 @@ export type DriverSaleAuditEntry = {
 
 export type DriverSaleDetail = DriverSaleSummary & {
   items: DriverSaleLineDetail[];
+  handovers: DriverSaleHandoverRef[];
   auditLogs: DriverSaleAuditEntry[];
 };
 
@@ -63,6 +83,18 @@ function readMinor(value: unknown) {
 
 function readOptionalMinor(value: unknown) {
   return value === null || value === undefined ? null : readMinor(value);
+}
+
+function readOptionalPositiveInt(value: unknown) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value;
+  throw new ApiError("Invalid pieces per crate returned.", "INVALID_RESPONSE");
+}
+
+function readOptionalNonnegativeInt(value: unknown) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  throw new ApiError("Invalid crate count returned.", "INVALID_RESPONSE");
 }
 
 function readStatus(value: unknown): DriverSaleStatus {
@@ -112,6 +144,7 @@ function readSummary(value: unknown): DriverSaleSummary {
     itemCount,
     grossTotalMinor: readOptionalMinor(row.grossTotalMinor),
     returnTotalMinor: readOptionalMinor(row.returnTotalMinor),
+    damageReturnTotalMinor: readOptionalMinor(row.damageReturnTotalMinor),
     netSalesTotalMinor: readOptionalMinor(row.netSalesTotalMinor),
     version,
     createdAt,
@@ -132,13 +165,56 @@ function readLine(value: unknown): DriverSaleLineDetail {
     productId: line.productId,
     productName: line.productName,
     unit: typeof line.unit === "string" && line.unit.trim() ? line.unit.trim() : null,
+    piecesPerCrate: readOptionalPositiveInt(line.piecesPerCrate),
+    crateCount: readOptionalNonnegativeInt(line.crateCount),
+    loosePieces: readOptionalNonnegativeInt(line.loosePieces),
     saleUnitPriceMinor: readMinor(line.saleUnitPriceMinor),
     dispatchedQuantity: line.dispatchedQuantity,
     returnedQuantity: typeof line.returnedQuantity === "string" ? line.returnedQuantity : null,
+    damagedQuantity: typeof line.damagedQuantity === "string" ? line.damagedQuantity : null,
     soldQuantity: typeof line.soldQuantity === "string" ? line.soldQuantity : null,
     grossAmountMinor: readOptionalMinor(line.grossAmountMinor),
     returnAmountMinor: readOptionalMinor(line.returnAmountMinor),
+    damageReturnAmountMinor: readOptionalMinor(line.damageReturnAmountMinor),
     netSalesAmountMinor: readOptionalMinor(line.netSalesAmountMinor),
+    handedOverQuantity: typeof line.handedOverQuantity === "string" ? line.handedOverQuantity : "0",
+    remainingDamageQuantity: typeof line.remainingDamageQuantity === "string" ? line.remainingDamageQuantity : null,
+  };
+}
+
+function readHandoverRef(value: unknown): DriverSaleHandoverRef {
+  const entry = readObject(value);
+  if (
+    typeof entry.id !== "string" ||
+    typeof entry.handoverNumber !== "string" ||
+    typeof entry.businessDate !== "string" ||
+    typeof entry.supplierId !== "string" ||
+    typeof entry.supplierName !== "string" ||
+    (entry.status !== "recorded" && entry.status !== "cancelled") ||
+    !Array.isArray(entry.items)
+  ) {
+    throw new ApiError("Invalid damage handover reference returned.", "INVALID_RESPONSE");
+  }
+  return {
+    id: entry.id,
+    handoverNumber: entry.handoverNumber,
+    businessDate: entry.businessDate,
+    supplierId: entry.supplierId,
+    supplierName: entry.supplierName,
+    status: entry.status,
+    creditMinor: readMinor(entry.creditMinor),
+    items: entry.items.map(raw => {
+      const row = readObject(raw);
+      if (typeof row.productId !== "string" || typeof row.productName !== "string" || typeof row.quantity !== "string") {
+        throw new ApiError("Invalid damage handover item reference.", "INVALID_RESPONSE");
+      }
+      return {
+        productId: row.productId,
+        productName: row.productName,
+        quantity: row.quantity,
+        creditMinor: readMinor(row.creditMinor),
+      };
+    }),
   };
 }
 
@@ -163,12 +239,13 @@ function readAuditEntry(value: unknown): DriverSaleAuditEntry {
   };
 }
 
-function readDetail(value: unknown): DriverSaleDetail {
+export function readDriverSaleDetail(value: unknown): DriverSaleDetail {
   const row = readObject(value);
   if (!Array.isArray(row.items)) throw new ApiError("Invalid dispatch items returned.", "INVALID_RESPONSE");
   return {
     ...readSummary(row),
     items: row.items.map(readLine),
+    handovers: Array.isArray(row.handovers) ? row.handovers.map(readHandoverRef) : [],
     auditLogs: Array.isArray(row.auditLogs) ? row.auditLogs.map(readAuditEntry) : [],
   };
 }
@@ -183,8 +260,12 @@ export function createEditDraftFromDetail(detail: DriverSaleDetail): DriverDispa
       productId: item.productId,
       productName: item.productName,
       unit: item.unit,
+      piecesPerCrate: item.piecesPerCrate,
+      crateCount: item.crateCount !== null ? String(item.crateCount) : "",
+      loosePieces: item.loosePieces !== null ? String(item.loosePieces) : "0",
       dispatchedQuantity: item.dispatchedQuantity,
       returnedQuantity: item.returnedQuantity ?? "",
+      damagedQuantity: item.damagedQuantity ?? "0",
       saleUnitPrice: moneyInput(item.saleUnitPriceMinor),
       priceSource: "saved",
       existing: true,
@@ -218,7 +299,7 @@ export function listDriverSales(
 
 export function getDriverSale(id: string, signal?: AbortSignal): Promise<DriverSaleDetail> {
   return apiRequest(`/driver-sales/${encodeURIComponent(id)}`, payload => {
-    return readDetail(readObject(payload).data);
+    return readDriverSaleDetail(readObject(payload).data);
   }, { signal });
 }
 
@@ -227,16 +308,17 @@ export function createDriverSale(
   totals: ReturnType<typeof computeDispatchTotals>,
   idempotencyKey: string,
 ): Promise<DriverSaleDetail> {
-  return apiRequest("/driver-sales", payload => readDetail(readObject(payload).data), {
+  return apiRequest("/driver-sales", payload => readDriverSaleDetail(readObject(payload).data), {
     method: "POST",
     body: {
       businessDate: draft.businessDate,
       driverId: draft.driver!.id,
       areaId: draft.area!.id,
       idempotencyKey,
-      items: totals.items.map(({ productId, dispatchedQuantity, saleUnitPriceMinor }) => ({
+      items: totals.items.map(({ productId, dispatchedQuantity, crateCount, loosePieces, saleUnitPriceMinor }) => ({
         productId,
         dispatchedQuantity,
+        ...(crateCount !== null ? { crateCount, loosePieces: loosePieces ?? 0 } : {}),
         saleUnitPriceMinor,
       })),
     },
@@ -246,9 +328,9 @@ export function createDriverSale(
 export function settleDriverSale(
   id: string,
   version: number,
-  items: { productId: string; returnedQuantity: string }[],
+  items: { productId: string; returnedQuantity: string; damagedQuantity: string }[],
 ): Promise<DriverSaleDetail> {
-  return apiRequest(`/driver-sales/${encodeURIComponent(id)}/settle`, payload => readDetail(readObject(payload).data), {
+  return apiRequest(`/driver-sales/${encodeURIComponent(id)}/settle`, payload => readDriverSaleDetail(readObject(payload).data), {
     method: "POST",
     body: { version, items },
   });
@@ -272,24 +354,27 @@ export function editDriverSale(
         ? (totals as ReturnType<typeof computeSettledTotals>).items.map(item => ({
           productId: item.productId,
           dispatchedQuantity: item.dispatchedQuantity,
+          ...(item.crateCount !== null ? { crateCount: item.crateCount, loosePieces: item.loosePieces ?? 0 } : {}),
           returnedQuantity: item.returnedQuantity,
+          damagedQuantity: item.damagedQuantity,
           saleUnitPriceMinor: item.saleUnitPriceMinor,
         }))
         : totals.items.map(item => ({
           productId: item.productId,
           dispatchedQuantity: item.dispatchedQuantity,
+          ...(item.crateCount !== null ? { crateCount: item.crateCount, loosePieces: item.loosePieces ?? 0 } : {}),
           saleUnitPriceMinor: item.saleUnitPriceMinor,
         })),
   };
 
-  return apiRequest(`/driver-sales/${encodeURIComponent(id)}`, payload => readDetail(readObject(payload).data), {
+  return apiRequest(`/driver-sales/${encodeURIComponent(id)}`, payload => readDriverSaleDetail(readObject(payload).data), {
     method: "PATCH",
     body,
   });
 }
 
 export function cancelDriverSale(id: string, reason: string, version?: number): Promise<DriverSaleDetail> {
-  return apiRequest(`/driver-sales/${encodeURIComponent(id)}/cancel`, payload => readDetail(readObject(payload).data), {
+  return apiRequest(`/driver-sales/${encodeURIComponent(id)}/cancel`, payload => readDriverSaleDetail(readObject(payload).data), {
     method: "POST",
     body: { reason, ...(version === undefined ? {} : { version }) },
   });

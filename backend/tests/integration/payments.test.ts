@@ -234,6 +234,23 @@ test("payments track partial, multi-invoice, multi-supplier balances, idempotenc
   const storedPurchase = await Purchase.findById(firstInvoice.id).orFail();
   assert.equal(storedPurchase.netTotalMinor, 15000);
 
+  // Reports separate invoice date from receipt date and retain supplier balances after cancellation.
+  const dailyPurchase = await request("/reports/purchases?businessDate=2026-12-28");
+  assert.equal(dailyPurchase.status, 200);
+  assert.equal(dailyPurchase.body.data.purchases.netTotalMinor, 15000);
+  assert.equal(dailyPurchase.body.data.purchases.paidAgainstDateMinor, 9000);
+  assert.equal(dailyPurchase.body.data.purchases.outstandingAgainstDateMinor, 6000);
+  assert.equal(dailyPurchase.body.data.invoices[0].id, firstInvoice.id);
+  assert.equal(dailyPurchase.body.data.suppliers.length, 2);
+  assert.equal(dailyPurchase.body.data.payments.totalPaidMinor, 0);
+  const analytics = await request("/analytics?startDate=2026-12-28&endDate=2026-12-31");
+  assert.equal(analytics.status, 200);
+  assert.equal(analytics.body.data.summary.purchases.netTotalMinor, 35000);
+  assert.equal(analytics.body.data.summary.purchases.outstandingAgainstDateMinor, 26000);
+  assert.equal(analytics.body.data.daily[2].paymentsMinor, 9000);
+  assert.equal(analytics.body.data.daily[3].netPurchasesMinor, 0);
+  assert.equal((await request("/analytics?startDate=2026-12-31&endDate=2026-12-28")).status, 400);
+
   // List filters and 404 checks.
   assert.equal((await request(`/payments?supplierId=${supplierA.id}&status=cancelled`)).body.pagination.total, 1);
   assert.equal((await request(`/payments?supplierId=${supplierA.id}&status=recorded`)).body.pagination.total, 1);

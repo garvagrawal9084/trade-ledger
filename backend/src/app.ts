@@ -4,9 +4,11 @@ import mongoose from "mongoose";
 import { ensureDatabaseConnected } from "./config/database.ts";
 import { errorHandler } from "./middleware/error-handler.ts";
 import { createMasterDataRouter } from "./routes/master-data-routes.ts";
+import { damageHandoverRouter } from "./routes/damage-handover-routes.ts";
 import { driverSaleRouter } from "./routes/driver-sale-routes.ts";
 import { paymentRouter } from "./routes/payment-routes.ts";
 import { purchaseRouter } from "./routes/purchase-routes.ts";
+import { analyticsRouter, reportRouter } from "./routes/report-routes.ts";
 import { areaService } from "./services/area-service.ts";
 import { areaProductService } from "./services/area-product-service.ts";
 import { driverService } from "./services/driver-service.ts";
@@ -32,7 +34,7 @@ export function createApp({ connectOnRequest = false } = {}) {
     const requestId = randomUUID();
     response.locals.requestId = requestId;
     const resource = request.path.split("/")[1];
-    if (["products", "suppliers", "drivers", "areas", "supplier-products", "area-products", "purchases", "payments", "driver-sales", "health"].includes(resource)) {
+    if (["products", "suppliers", "drivers", "areas", "supplier-products", "area-products", "purchases", "payments", "driver-sales", "damage-handovers", "reports", "analytics", "health"].includes(resource)) {
       response.locals.resource = resource;
     }
     response.setHeader("X-Request-Id", requestId);
@@ -61,7 +63,7 @@ export function createApp({ connectOnRequest = false } = {}) {
   });
 
   if (connectOnRequest) {
-    app.use(["/health", "/products", "/suppliers", "/drivers", "/areas", "/supplier-products", "/area-products", "/purchases", "/payments", "/driver-sales"], async (_request, _response, next) => {
+    app.use(["/health", "/products", "/suppliers", "/drivers", "/areas", "/supplier-products", "/area-products", "/purchases", "/payments", "/driver-sales", "/damage-handovers", "/reports", "/analytics"], async (_request, _response, next) => {
       await ensureDatabaseConnected();
       next();
     });
@@ -85,6 +87,9 @@ export function createApp({ connectOnRequest = false } = {}) {
   app.use("/purchases", purchaseRouter);
   app.use("/payments", paymentRouter);
   app.use("/driver-sales", driverSaleRouter);
+  app.use("/damage-handovers", damageHandoverRouter);
+  app.use("/reports", reportRouter);
+  app.use("/analytics", analyticsRouter);
 
   app.use(() => {
     throw new ApiError(404, "NOT_FOUND", "Endpoint not found.");

@@ -58,8 +58,14 @@ export const supplierProductService = {
     if (search) related[productId ? "supplier.name" : "product.name"] = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     const [result] = await SupplierProduct.aggregate<{ records: JoinedTerm[]; count: { total: number }[] }>([
       { $match: match }, ...joins, { $match: related },
-      { $sort: { "product.name": 1, "supplier.name": 1, _id: 1 } },
-      { $facet: { records: [{ $skip: (page - 1) * limit }, { $limit: limit }], count: [{ $count: "total" }] } },
+      { $facet: {
+        records: [
+          { $sort: { "product.name": 1, "supplier.name": 1, _id: 1 } },
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+        ],
+        count: [{ $count: "total" }],
+      } },
     ]);
     const total = result?.count[0]?.total ?? 0;
     return { data: (result?.records ?? []).map(serialize), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };

@@ -23,7 +23,10 @@ export async function connectDatabase() {
 
   return mongoose.connect(uri, {
     dbName: databaseName,
-    serverSelectionTimeoutMS: 10000,
+    serverSelectionTimeoutMS: 6000,
+    connectTimeoutMS: 5000,
+    waitQueueTimeoutMS: 4000,
+    retryReads: true,
     maxPoolSize: 10,
     autoCreate: false,
     autoIndex: false,

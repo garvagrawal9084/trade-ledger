@@ -20,20 +20,20 @@ export default function PurchaseHistory() {
   const [reload, setReload] = useState(0);
   const [response, setResponse] = useState<{
     page: number;
-    version: number;
     result: Awaited<ReturnType<typeof listPurchases>>;
   } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const result = response?.result ?? null;
+  const result = response?.page === page ? response.result : null;
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
+    setError(null);
     setRefreshing(true);
     listPurchases(page, controller.signal)
       .then(value => {
         if (!controller.signal.aborted) {
-          setResponse({ page, version: reload, result: value });
+          setResponse({ page, result: value });
           setError(null);
         }
       })
@@ -44,6 +44,7 @@ export default function PurchaseHistory() {
         if (!controller.signal.aborted) setRefreshing(false);
       });
     return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Manual refresh restarts the focused request.
   }, [page, reload]));
 
   return (
@@ -139,7 +140,7 @@ export default function PurchaseHistory() {
           );
         }}
         ListEmptyComponent={
-          error ? (
+          !result && error ? (
             <StatePanel
               kind="error"
               title="Unable to load purchases"

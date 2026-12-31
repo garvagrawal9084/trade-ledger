@@ -118,4 +118,21 @@ The initialization command derives database JSON Schema validators from the Mong
 
 ## Implementation status
 
-The schema supports the planned business data. Company LESS mode, damage credit, sale price and return policy, precision and rounding, payment allocations, numbering, authentication, and correction rules remain subject to confirmation before the associated features are enabled. The default currency is INR. The business timezone will be confirmed when date selection and reporting are implemented.
+Confirmed and implemented in the codebase:
+
+- **Currency and business timezone:** Defaults to `INR` (minor units in paise) and `Asia/Kolkata` business dates (`YYYY-MM-DD`).
+- **Purchase LESS and damage credit policy:** Explicit discount modes (`none`, `percentage`, `perUnit`, `fixedLine`) apply to the full delivered quantity using exact `BigInt` decimal arithmetic and nearest-paise half-up rounding. Damage credits are entered manually per supplier, carried forward via `supplierCreditBalances` and `purchaseCredits`, and applied atomically up to available credit and invoice net total without reducing the current bill twice.
+- **Crate packaging (purchases):** Products with `unit: "crate"` require `piecesPerCrate`; purchase lines compute `quantity = crateCount × piecesPerCrate + loosePieces` server-side with `BigInt`, validate damage in pieces, and store immutable crate snapshots on `purchases.items`.
+- **Payment allocations:** Independent receipts belong to one supplier, support partial and multi-invoice allocations, enforce `sum(allocations[].amountMinor) === amountMinor` (rejecting overpayments and unallocated/advance amounts), and use audited cancellation (`auditLogs`) instead of deletion.
+- **Numbering and idempotency:** Transaction writes require unique `idempotencyKey` values and generate sequential references via `counters`: `purchaseInvoice` (`PUR-000001`), `paymentReceipt` (`PAY-000001`), and `driverDispatch` (`DSP-000001`).
+- **Driver dispatch, pricing, and returns (Phase 1):** Area-specific selling prices (`areaProducts`, falling back to `products.defaultSalePriceMinor`) prefill new dispatches. Missing returns remain `null` until settled; confirming zero returns requires an explicit `"0"`. Open and finalized edits use optimistic concurrency (`__v`), and edits/cancellations write immutable `auditLogs` entries.
+- **Daily reporting (`GET /reports/daily`):** Aggregates finalized purchases, immediate damage deductions vs. carried-forward credits, recorded payments by `Payment.businessDate`, finalized sales, and pending dispatches locally in exact `BigInt` arithmetic and per-unit quantities.
+
+Remaining / pending confirmation or rollout:
+
+- **Deployment & migration:** `GET /reports/daily` is implemented locally (with a client-side `404` fallback) and has not yet been deployed to Vercel; ensure `npm run db:init` and backend redeployment are run against any existing live Atlas database that predates area or crate validator upgrades.
+- **Phase 2 returns:** Damaged bread returns from retailers and handover credits back to suppliers remain planned.
+- **Crate support in sales:** Crate entry currently applies to purchases only; driver dispatches and sales remain unchanged until requested.
+- **Currency policy:** Multi-currency or product currency-change rules remain unimplemented (`INR` only).
+- **Security & authorization:** Authentication, authorization, and production access controls must be implemented before exposing the API for real business use.
+- **Historical analytics & remaining PDFs:** Date-range reports, product-wise trends, payment receipt PDFs, driver statement PDFs, and daily/combined report PDFs remain planned.

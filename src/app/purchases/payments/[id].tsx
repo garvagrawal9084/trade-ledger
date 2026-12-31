@@ -1,4 +1,4 @@
-import { Link, Stack, useLocalSearchParams } from "expo-router";
+import { Link, router, Stack, useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -12,6 +12,7 @@ import { StatePanel } from "@/components/ui/state-panel";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import { cancelPayment, getPayment, type PaymentDetail } from "@/features/payments/payment-api";
 import { errorMessage } from "@/services/api";
+import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
@@ -62,6 +63,7 @@ export default function PaymentReceiptDetailScreen() {
   }, [id, reload]);
 
   function refresh() {
+    setError(null);
     setRefreshing(true);
     setReload(value => value + 1);
   }
@@ -78,6 +80,7 @@ export default function PaymentReceiptDetailScreen() {
     try {
       const updated = await cancelPayment(receipt.id, trimmed);
       setReceipt(updated);
+      useLedgerStore.getState().markReportsDirty();
       setShowCancelForm(false);
       setCancelReason("");
     } catch (failure) {
@@ -140,6 +143,14 @@ export default function PaymentReceiptDetailScreen() {
             { label: "Supplier", value: receipt.supplierName ?? "—" },
             { label: "Invoices", value: String(receipt.allocationCount), tabular: true },
           ]}
+        />
+
+        <ActionButton
+          label="Print / PDF"
+          icon={{ ios: "printer", android: "print", web: "print" }}
+          onPress={() => router.push({ pathname: "/purchases/payments/print/[id]", params: { id: receipt.id } })}
+          disabled={refreshing || cancelling}
+          testID="open-payment-print"
         />
 
         {cancelled && receipt.cancellation ? (

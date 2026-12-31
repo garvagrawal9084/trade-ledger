@@ -34,6 +34,7 @@ export default function SavedPurchase() {
   const [result, setResult] = useState<Awaited<ReturnType<typeof getPurchase>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [reload, setReload] = useState(0);
 
   const loadPurchase = useCallback((signal?: AbortSignal) => {
     getPurchase(id, signal)
@@ -54,13 +55,15 @@ export default function SavedPurchase() {
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
+    setError(null);
     loadPurchase(controller.signal);
     return () => controller.abort();
-  }, [loadPurchase]));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Manual refresh restarts the focused request.
+  }, [loadPurchase, reload]));
 
   function refresh() {
     setRefreshing(true);
-    loadPurchase();
+    setReload(value => value + 1);
   }
 
   if (!result) {

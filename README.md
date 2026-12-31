@@ -10,7 +10,7 @@ TradeLedger is a mobile-first business management application designed to stream
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![MongoDB Atlas](https://img.shields.io/badge/MongoDB_Atlas-00684A?style=flat-square&logo=mongodb&logoColor=white)
 
-> **Project status:** Under development. The mobile foundation, MongoDB schema, and connected product, supplier and driver management screens are implemented. Transaction and reporting workflows are planned.
+> **Project status:** Active development. The mobile app foundation, 13-collection MongoDB schema, master data (including crate packaging, supplier pricing, and area pricing), multi-supplier purchase invoices with damage credits, supplier payments and receipts, purchase invoice preview/printing/PDF export, Phase 1 delivery-driver dispatches and settlements, five-tab navigation, live daily dashboard, receipt and driver statement PDFs, three daily reports with A4 PDF export, and date-range historical analytics are implemented locally. Phase 2 damaged returns, authentication, and native device runtime verification remain planned.
 
 ## Overview
 
@@ -22,55 +22,62 @@ TradeLedger is built around three daily operations:
 
 Products and drivers are created once and reused across daily transactions. Historical records retain the original transaction prices and discounts, even when master catalog prices change.
 
-## Planned Features
+## Features
 
-### Product Management
+### Product & Master Data Management (Implemented)
 
 - Reusable product catalog with configurable purchase and sale prices.
-- Editable company discounts and default product details.
-- Search and selection of products during daily transactions.
+- Crate packaging support (`unit: "crate"` and `piecesPerCrate`) with per-piece pricing.
+- Editable company discounts (LESS) and default product details.
+- Suppliers with supplier-specific product pricing and LESS terms.
+- Delivery areas with area-specific selling price overrides.
+- Search, active-status filtering, pagination, and persistent stale-while-revalidate list caching.
 - Historical price snapshots to preserve past financial records.
 
-### Purchase Management
+### Purchase Management (Implemented)
 
-- Record daily purchases from suppliers.
-- Track quantities, product prices, company discounts, and damaged units.
-- Calculate line totals and purchase invoice totals.
-- Create and retrieve date-wise purchase records.
-- Generate printable purchase invoices.
+- Record daily multi-supplier purchase invoices.
+- Track quantities (including crates and loose pieces), product prices, company discounts (LESS), damaged units, and manually entered damage credits carried forward.
+- Calculate line totals, invoice totals, and atomic supplier credit application server-side.
+- Create and retrieve date-wise purchase records with derived paid and outstanding balances.
+- Preview, print, and export purchase invoices as PDF (`58 mm`, `80 mm`, `A5`, and `A4`).
 
-### Payment Management
+### Payment Management (Implemented)
 
 - Record supplier payments independently of purchases.
-- Generate a unique payment receipt for each new payment.
-- Link payments to relevant purchase invoices.
-- Track paid amounts and outstanding balances, including partial payments when supported.
+- Generate a unique payment receipt (`PAY-000001`) for each new payment.
+- Link payments to one or more finalized purchase invoices for the same supplier, including partial payments.
+- Reject overpayments and unallocated/advance amounts.
+- Cancel mistaken receipts with an audited reason (`auditLogs`) instead of deleting financial records.
+- Preview, print, and share A4 payment receipts, including invoice allocations and cancellation status.
 
-### Delivery Driver & Sales Management
+### Delivery Driver & Sales Management (Phase 1 Implemented)
 
-- Add and manage delivery drivers.
-- Assign different products and quantities to each driver daily.
-- Record product dispatches, returns, and finalized sales.
+- Add and manage delivery drivers and delivery areas.
+- Assign different products and quantities to each driver daily, prefilled from area-specific or default selling prices.
+- Record product dispatches (`DSP-000001`), explicit returns (including zero), and finalized sales.
 - Calculate gross dispatch value, return value, and net sales.
-- Generate driver-wise sales statements and view historical settlements.
+- Edit open or finalized invoices with optimistic concurrency and audited history, and cancel with a required reason.
+- Preview, print, and share A4 driver dispatches and finalized sales statements.
+- Phase 2 damaged bread returns from retailers and supplier handover credits are planned.
 
-### Dashboard & Analytics
+### Dashboard & Analytics (Implemented)
 
-- Daily purchase, sales, and payment summaries.
-- Product-wise and driver-wise performance reports.
-- Trends across daily, weekly, monthly, and custom date ranges.
-- Discount, damage, and product-return analysis.
+- Five-tab mobile navigation (`Home`, `Purchases`, `Sales`, `Analytics`, `Settings`) with a shared business-date selector (`Asia/Kolkata`).
+- Live daily purchase, payment (by payment date), confirmed sales, and pending dispatch summaries.
+- Driver-wise sales summary grouped by driver ID and non-profit sales-minus-purchases comparison.
 - Separate pending dispatches from confirmed sales.
+- Date-range reports with daily purchase, sales and payment trends, driver/product breakdowns, return rates, damage credits and outstanding balances.
 
 ### Printing & Export
 
-- Purchase invoices.
-- Payment receipts.
-- Individual driver sales statements.
-- Daily purchase reports.
-- Daily sales reports.
-- Combined business summaries.
-- PDF preview, native printing, and PDF sharing.
+- Purchase invoices with preview, native printing, PDF sharing, paper presets (`58 mm`, `80 mm`, `A5`, `A4`), and locally saved business header settings (implemented).
+- Payment receipts (A4 preview, print and PDF).
+- Individual driver dispatches and finalized sales statements (A4 preview, print and PDF).
+- Daily purchase reports (A4 print/PDF).
+- Daily sales reports (A4 print/PDF).
+- Combined business summaries (A4 print/PDF).
+- Direct Bluetooth/USB ESC-POS communication is unsupported. Use a compatible system print service or share the PDF to a printer app.
 
 ## Technology Stack
 
@@ -85,7 +92,7 @@ Products and drivers are created once and reused across daily transactions. Hist
 | Database | MongoDB Atlas |
 | ODM | Mongoose |
 | API | REST API |
-| Analytics | MongoDB Aggregation Pipeline |
+| Analytics | Server-side exact decimal aggregation (`/reports/*`, `/analytics`) |
 | Printing | Expo Print |
 | PDF sharing | Expo Sharing |
 
@@ -113,14 +120,19 @@ MongoDB Atlas is used to store reusable master data and independent transactiona
 
 | Collection | Purpose |
 | --- | --- |
-| `products` | Product catalog, unit prices, and default discounts |
+| `products` | Product catalog, crate packaging, unit prices, and default discounts |
 | `suppliers` | Company and supplier details |
+| `supplierProducts` | Supplier-specific product purchase prices and LESS terms |
+| `supplierCreditBalances` | Available damage credit balance per supplier |
+| `purchaseCredits` | Immutable per-supplier damage credit and payable snapshots per invoice |
+| `areas` | Delivery area directory |
+| `areaProducts` | Area-specific product selling price overrides |
 | `drivers` | Delivery driver information |
-| `purchases` | Date-wise purchase invoices and product line items |
-| `payments` | Individual payments and invoice allocations |
-| `driverSales` | Driver-wise dispatches, returns, and sales |
-| `counters` | Document number sequences, if required |
-| `auditLogs` | Financial record corrections and audit history |
+| `purchases` | Date-wise multi-supplier purchase invoices and product line snapshots |
+| `payments` | Individual payment receipts and invoice allocations |
+| `driverSales` | Driver-wise dispatches, returns, and finalized sales |
+| `counters` | Document number sequences (`PUR-`, `PAY-`, `DSP-`) |
+| `auditLogs` | Financial record corrections, cancellations, and audit history |
 
 ```mermaid
 flowchart TD
@@ -198,40 +210,46 @@ For example, if a driver receives 50 units at ₹20 per unit and returns 8 units
 
 Pending dispatches are not counted as confirmed sales until their returns are reconciled. Net sales represent sales value, not necessarily cash collected or profit.
 
-## Proposed Project Structure
+## Project Structure
 
 ```text
 TradeLedger/
-├── mobile/
-│   ├── app/                  # Expo Router screens
-│   ├── components/           # Reusable UI components
-│   ├── features/
+├── src/
+│   ├── app/                  # Expo Router routes only
+│   │   ├── (tabs)/           # Home, Purchases, Sales, Analytics, Settings
+│   │   ├── purchases/        # Products, suppliers, pricing, invoices, payments, print
+│   │   ├── sales/            # Areas, area pricing, drivers, dispatches
+│   │   └── settings/         # Business header and print defaults
+│   ├── components/ui/        # Shared UI primitives
+│   ├── features/             # Domain APIs, forms, and screens
+│   │   ├── areas/
+│   │   ├── dashboard/
+│   │   ├── drivers/
+│   │   ├── master-data/
+│   │   ├── payments/
+│   │   ├── printing/
 │   │   ├── products/
 │   │   ├── purchases/
-│   │   ├── payments/
-│   │   ├── drivers/
 │   │   ├── sales/
-│   │   ├── dashboard/
-│   │   ├── analytics/
-│   │   └── printing/
-│   ├── services/             # API client and storage
-│   ├── stores/               # Zustand state
-│   ├── utils/
-│   ├── assets/
-│   └── types/
+│   │   └── suppliers/
+│   ├── services/             # HTTP client and storage adapters
+│   ├── stores/               # Zustand client state
+│   ├── theme/                # Palette, tokens, and type scale
+│   └── utils/                # Money and quantity helpers
 ├── backend/
 │   ├── src/
 │   │   ├── config/
+│   │   ├── middleware/
 │   │   ├── models/
 │   │   ├── routes/
-│   │   ├── controllers/
+│   │   ├── scripts/
 │   │   ├── services/
-│   │   ├── validators/
-│   │   ├── middleware/
-│   │   └── utils/
+│   │   ├── utils/
+│   │   └── validators/
 │   └── tests/
-├── docs/
-├── learning/
+├── docs/                     # Schema, API contract, changelog, dev notes, design refs
+├── learning/                 # Concept and architecture guides
+├── tests/                    # Frontend automated tests
 ├── AGENTS.md
 └── README.md
 ```
@@ -283,22 +301,24 @@ To use the local backend on a physical phone connected to the same trusted netwo
 ## Development Roadmap
 
 - [x] Initialize mobile and backend projects
-- [x] Configure MongoDB Atlas and Mongoose
-- [x] Implement product, supplier and driver management APIs
-- [x] Implement mobile product, supplier and driver management screens connected to the backend
-- [ ] Implement daily purchase records and invoice calculations
-- [ ] Implement payment records and printable receipts
-- [ ] Implement daily product dispatch
-- [ ] Implement returns and sales settlement
-- [ ] Build daily business dashboard
-- [ ] Build purchase, sales, and combined reports
-- [ ] Implement historical analytics
-- [ ] Add PDF printing and sharing
-- [ ] Test financial calculations, data integrity, and mobile workflows
+- [x] Configure MongoDB Atlas and Mongoose (13 validated collections)
+- [x] Implement product, supplier, supplier pricing, driver, area, and area pricing APIs and mobile screens (including crate packaging for products and purchases)
+- [x] Implement daily multi-supplier purchase invoices, LESS calculations, damage credits, and history
+- [x] Implement supplier payment records, partial/multi-invoice allocations, and audited receipt cancellations
+- [x] Implement purchase invoice preview, PDF printing, and sharing (`58 mm`, `80 mm`, `A5`, `A4`) with local business header settings
+- [x] Implement daily product dispatch, return settlement, invoice editing, and audited cancellation (Phase 1)
+- [x] Build five-tab navigation, live daily dashboard, and combined daily report (`GET /reports/daily` implemented locally with a client-side `404` fallback)
+- [ ] Deploy `/reports/*` and `/analytics` to Vercel (and run live `db:init` / backend redeploy for crate and area schema changes if pending)
+- [ ] Implement Phase 2 damaged bread returns and supplier handover credits
+- [x] Add PDF printing and sharing for purchase-only, sales-only and combined daily reports
+- [x] Add PDF printing and sharing for payment receipts and driver sales statements
+- [x] Build date-range reports, product-wise analytics, and historical trends
+- [ ] Add authentication, authorization, and production security hardening
+- [ ] Complete native iOS/Android runtime verification and end-to-end financial workflow testing
 
 ## Development Principles
 
-TradeLedger prioritizes reusable data models, accurate financial calculations, clean architecture, secure API access, and a simple mobile user experience. Project-specific coding guidelines, business rules, documentation practices, and acceptance criteria are maintained in [AGENTS.md](./AGENTS.md).
+TradeLedger prioritizes reusable data models, accurate financial calculations, clean architecture, secure API access, and a simple mobile user experience. Expo and repository workflow rules are maintained in [AGENTS.md](./AGENTS.md), and the original project specification, business rules, documentation practices, and acceptance criteria are archived in [docs/agent.md](./docs/agent.md).
 
 ## Author
 

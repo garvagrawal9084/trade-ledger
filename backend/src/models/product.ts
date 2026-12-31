@@ -33,5 +33,7 @@ productSchema.pre("validate", function () {
 });
 
 productSchema.index({ active: 1, name: 1 });
+productSchema.index({ name: 1, _id: 1 });
+productSchema.index({ active: 1, name: 1, _id: 1 });
 
 export const Product = model("Product", productSchema, "products");

@@ -28,29 +28,35 @@ export default function PaymentHistoryScreen() {
   const [response, setResponse] = useState<{
     status: "all" | PaymentStatus;
     page: number;
-    version: number;
     result: Awaited<ReturnType<typeof listPayments>>;
   } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const result =
-    response?.status === status && response.page === page && response.version === reload
+    response?.status === status && response.page === page
       ? response.result
       : null;
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
+    setError(null);
+    setRefreshing(true);
     listPayments(page, { status }, controller.signal)
       .then(value => {
         if (!controller.signal.aborted) {
-          setResponse({ status, page, version: reload, result: value });
+          setResponse({ status, page, result: value });
           setError(null);
         }
       })
       .catch(failure => {
         if (!controller.signal.aborted) setError(errorMessage(failure));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setRefreshing(false);
       });
     return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Manual refresh restarts the focused request.
   }, [page, status, reload]));
 
   return (
@@ -61,8 +67,10 @@ export default function PaymentHistoryScreen() {
         contentInsetAdjustmentBehavior="automatic"
         data={result?.data ?? []}
         keyExtractor={item => item.id}
+        refreshing={refreshing && !!result}
+        onRefresh={() => setReload(value => value + 1)}
         ListHeaderComponent={(
-          <View className="pb-2">
+          <View className="gap-4 pb-2">
             <View
               className="flex-row gap-1 rounded-2xl bg-surface p-1 dark:bg-surface-dark"
               style={{ borderCurve: "continuous" }}
@@ -91,6 +99,17 @@ export default function PaymentHistoryScreen() {
                 );
               })}
             </View>
+            {result && error ? (
+              <View
+                className="gap-4 rounded-2xl border border-danger bg-dangersoft p-4 dark:border-danger-dark dark:bg-dangersoft-dark"
+                style={{ borderCurve: "continuous" }}
+              >
+                <Text accessibilityRole="alert" className="text-meta text-danger dark:text-danger-dark">
+                  Showing last loaded payments. {error}
+                </Text>
+                <ActionButton label="Try again" secondary compact onPress={() => setReload(value => value + 1)} />
+              </View>
+            ) : null}
           </View>
         )}
         renderItem={({ item }) => {
@@ -152,7 +171,7 @@ export default function PaymentHistoryScreen() {
           );
         }}
         ListEmptyComponent={
-          error ? (
+          !result && error ? (
             <StatePanel
               kind="error"
               title="Unable to load payments"
@@ -176,11 +195,11 @@ export default function PaymentHistoryScreen() {
         ListFooterComponent={
           result && result.totalPages > 1 ? (
             <View className="flex-row items-center justify-between gap-4 pt-2">
-              <ActionButton label="Previous" secondary compact disabled={page <= 1} onPress={() => setPage(value => value - 1)} />
+              <ActionButton label="Previous" secondary compact disabled={page <= 1 || refreshing} onPress={() => setPage(value => value - 1)} />
               <Text className="text-meta font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
                 Page {page} of {result.totalPages}
               </Text>
-              <ActionButton label="Next" secondary compact disabled={page >= result.totalPages} onPress={() => setPage(value => value + 1)} />
+              <ActionButton label="Next" secondary compact disabled={page >= result.totalPages || refreshing} onPress={() => setPage(value => value + 1)} />
             </View>
           ) : undefined
         }

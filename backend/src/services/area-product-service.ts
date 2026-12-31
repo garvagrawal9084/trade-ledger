@@ -84,8 +84,14 @@ export const areaProductService = {
       { $match: match },
       ...joins,
       { $match: related },
-      { $sort: { "product.name": 1, "area.name": 1, _id: 1 } },
-      { $facet: { records: [{ $skip: (page - 1) * limit }, { $limit: limit }], count: [{ $count: "total" }] } },
+      { $facet: {
+        records: [
+          { $sort: { "product.name": 1, "area.name": 1, _id: 1 } },
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+        ],
+        count: [{ $count: "total" }],
+      } },
     ]);
     const total = result?.count[0]?.total ?? 0;
     return {

@@ -5,7 +5,7 @@ const auditLogSchema = new Schema(
   {
     entityType: {
       type: String,
-      enum: ["purchase", "payment", "driverSale"],
+      enum: ["purchase", "payment", "driverSale", "damageHandover"],
       required: true,
       immutable: true,
     },

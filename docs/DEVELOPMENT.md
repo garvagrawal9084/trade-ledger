@@ -179,11 +179,19 @@ Confirmed business rules:
 - Mistaken payments are never deleted: `POST /payments/:id/cancel` requires a reason, flips `status` to `cancelled` using optimistic concurrency, and writes an immutable `auditLogs` entry containing the previous version and snapshot. Cancelled receipts are excluded from paid totals.
 - Existing `reference` and `notes` fields capture payment mode/details (e.g., Cash, UPI/UTR, NEFT) without introducing a separate payment method schema field.
 
-Inside `savePayment`, idempotency is checked before opening a transaction, lookups are batched sequentially inside the transaction session, and incrementing the shared `paymentReceipt` counter serializes concurrent payments so overlapping requests cannot overpay an invoice. `GET /purchases` and `GET /purchases/:id` derive `paidMinor` and `outstandingMinor` directly from `status: "recorded"` payment allocations (never duplicating a payment as a purchase). PDF printing/export for receipts remains a separate future step.
+Inside `savePayment`, idempotency is checked before opening a transaction, lookups are batched sequentially inside the transaction session, and incrementing the shared `paymentReceipt` counter serializes concurrent payments so overlapping requests cannot overpay an invoice. `GET /purchases` and `GET /purchases/:id` derive `paidMinor` and `outstandingMinor` directly from `status: "recorded"` payment allocations (never duplicating a payment as a purchase). Saved receipts support print preview and PDF export.
 
 ## Purchase invoice printing and PDF export
 
 Saved purchase invoices can be previewed, printed, and exported as PDF from `/purchases/print/[id]` (linked from both the saved invoice detail screen and the confirmation screen after saving a new purchase). Reprinting is strictly read-only: it fetches the canonical saved invoice via `GET /purchases/:id`, never creates or modifies records, and preserves the original invoice number and amounts.
+
+### Payment receipts, driver statements and daily reports
+
+- Payment receipt details link to `/purchases/payments/print/[id]`, which fetches the saved receipt using `GET /payments/:id`. The A4 document includes the original receipt number, payment date, supplier, payment reference, notes, allocations to purchase invoices and total paid. Cancelled receipts are labelled clearly with the reason and original amount.
+- Driver details link to `/sales/dispatches/print/[id]`, which fetches the canonical dispatch using `GET /driver-sales/:id`. The A4 document preserves the driver, area, dispatch number, revision, saved item prices, quantities and totals. Open dispatches label returns and sales as pending. Finalized statements show actual saved return and sales values. Cancelled transactions identify their status, reason and original values.
+- The receipt and dispatch previews render the same document data passed to `buildA4DocumentHtml`. Daily purchase, sales and combined reports use that renderer and their existing report tables, maintaining their distinct scope and selected business date.
+- `A4PrintActions` provides a single print/PDF workflow with a duplicate-action guard, loading and error feedback, named PDF sharing on native platforms, and the browser print dialog on web. Export is disabled when loading or refreshing saved data fails. All documents read the locally configured business header. Individual purchases continue to offer the existing four paper presets.
+- Direct ESC-POS transport remains outside this implementation. A supported printer model and connection method are required for a future native hardware integration.
 
 ### Dependencies
 
@@ -263,7 +271,7 @@ Products can now be configured with `unit: "crate"` and a positive integer `piec
 - A4 printed sheets display `Pkgs`, `Pcs/Pkg`, `Qty (Pcs)`, and `Rate/Unit` columns when any line in a supplier block uses crates. A5 sheets and thermal slips display the inline breakdown (for example, `28 pcs (2 crates × 12 + 4 pcs)`) and `dmg` in `pcs`.
 - Live Atlas schema migration (`npm run db:init`) and backend redeployment must be run explicitly before saving crate fields in production.
 
-## UI design refinement (`src/app/SKILL.md`)
+## UI design refinement (`docs/SKILL.md`)
 
 Applied the five coordinated refinement principles across shared tokens, UI primitives, Home, list screens, document details, forms, and print settings:
 
@@ -273,4 +281,65 @@ Applied the five coordinated refinement principles across shared tokens, UI prim
 - **Layered glass**: Added `src/components/ui/glass-surface.tsx` (native `GlassView` from `expo-glass-effect` on iOS 26+ when `isLiquidGlassAvailable()` and `isGlassEffectAPIAvailable()` are true and Reduce Transparency is off; CSS `backdrop-filter` `.glass-surface`/`.glass-bar` with opaque fallbacks and `prefers-reduced-transparency` handling in `src/global.css` on web; nearly opaque fallback with subtle border/shadow on Android/older iOS) and applied it to `BottomActionBar` and the Home quick-action Bento cards while keeping dense lists and forms opaque for legibility.
 - **Ambient light**: Added `src/components/ui/ambient-backdrop.tsx` using restrained top-edge radial gradients (`colors.ambient`) derived from the emerald and slate-blue palette on Home and hero-led detail screens, softened gradient card shadows, and replaced hard white circles in hero cards with diffused radial specular washes.
 
-Note: `src/app/SKILL.md`, `src/app/design.md`, and `src/app/agent.md` currently sit inside `src/app/`, which Expo Router reserves for route files; they were left untouched so no existing user file was moved.
+Note: `SKILL.md`, `design.md`, and `agent.md` were moved from `src/app/` into `docs/` (`docs/SKILL.md`, `docs/design.md`, `docs/agent.md`) so `src/app/` holds only Expo Router route files.
+
+## Daily dashboard, five-tab navigation, and Zustand state
+
+Replaced the static Home hub (`src/app/index.tsx`) with a five-tab Expo Router layout and a live daily business dashboard backed by `GET /reports/daily` (with a live client-side fallback for older deployed backends) and a minimal Zustand store.
+
+### Navigation layout
+
+- `src/app/_layout.tsx` hosts the root `<Stack>` with `<Stack.Screen name="(tabs)" options={{ headerShown: false }} />` and retains every existing detail/form route URL (`/purchases/*`, `/sales/*`, `/settings/business`) unchanged so existing links and deep links stay intact.
+- `src/app/(tabs)/_layout.tsx` uses SDK 58's stable `NativeTabs` from `expo-router/native-tabs` with five static triggers (`Home`, `Purchases`, `Sales`, `Analytics`, `Settings`) and paired SF Symbol (`sf`) + Material Symbol (`md`) icons.
+- `src/app/(tabs)/_layout.web.tsx` renders a palette-aware bottom `<Tabs>` navigator on web (`expo-router/tabs`) instead of the default fixed floating top menu.
+- Each tab group (`(home)`, `(purchases)`, `(sales)`, `(analytics)`, `(settings)`) wraps its root screen in a nested `<Stack>` for native headers. Pushing any workflow or detail route covers the tab bar so sticky `BottomActionBar` controls remain unobstructed.
+- Shared `GroupedNavRow` / `GroupedNavCard` primitives live in `src/components/ui/grouped-nav-row.tsx`. The **Settings** tab exposes business printing settings and master-data shortcuts only (no placeholder auth/logout actions). The **Analytics** tab renders the live Combined Daily Report for the shared selected business date (no fake charts or demo data).
+
+### Shared client state (`zustand`)
+
+- Installed `zustand` via `npx @expo/agent-cli install zustand` (pure JavaScript, zero native code, Expo Go compatible).
+- `src/stores/ledger-store.ts` holds only client-side coordination state: `selectedBusinessDate` (defaults to `Asia/Kolkata` today, shared between Home and Analytics) and `reportRevision` (incremented after successful purchase, payment, and driver-sale writes so summaries refresh promptly). Canonical server records are never duplicated in Zustand.
+- Added pure UTC calendar stepping `shiftBusinessDate(value, deltaDays)` in `src/features/purchases/business-date.ts`.
+
+### Daily report API (`GET /reports/daily`)
+
+- Added `backend/src/utils/daily-report.ts` (pure aggregation and query validation), `backend/src/services/report-service.ts` (canonical queries across `purchases`, `purchaseCredits`, `payments`, and `driverSales`), and `backend/src/routes/report-routes.ts` mounted at `/reports` in `backend/src/app.ts`.
+- Enforced financial rules:
+  - Finalized purchases only (draft/cancelled excluded and counted separately); `damageTotalMinor` (immediate deduction) and `damageCreditEarnedMinor` (carried forward via `purchaseCredits`) are reported separately without double deduction.
+  - Payments aggregated strictly by `Payment.businessDate` (`status: "recorded"`), separate from purchase totals; allocations paid against the date's finalized bills are shown inside the Purchases card.
+  - Finalized sales (`status: "finalized"`) and pending dispatch value (`status: "dispatched"`) are never merged; cancelled trips are excluded.
+  - Quantities are summed with exact `BigInt` decimal arithmetic per normalized unit (never combining incompatible units).
+  - Driver-wise summaries group strictly by `driverId`, keeping the latest `driverName` snapshot on that date.
+  - `salesMinusPurchasesMinor` is explicitly labeled **Sales minus purchases (not profit)**.
+  - Mixed currencies and overpaid invoice anomalies throw rather than silently summing or clamping.
+- `src/features/dashboard/report-api.ts` calls `GET /reports/daily?businessDate=...`. If the deployed backend returns `404` (endpoint not deployed yet), it falls back to aggregating live `/purchases` + `/purchases/:id`, `/payments?businessDate=...`, and `/driver-sales?businessDate=...` + `/driver-sales/:id` with bounded pagination (5 pages × 100) and concurrency (4). Partial scans or missing legacy purchase breakdowns display explicit warning notices.
+
+### Known limitations & follow-up
+
+- `GET /reports/daily` (plus `/reports/purchases`, `/reports/sales`, and `/analytics`) is deployed to Vercel at `https://trade-ledger-backend-tau.vercel.app` (verified live on 2026-12-31 with `GET /health`, `GET /reports/daily`, invalid-date `400` check, and `GET /analytics`). Added root `.vercelignore` so CLI deployments exclude local `.env` files and `atlas-credentials.env`.
+- New query performance indexes defined in `backend/src/models/` have not been built on the live database yet (`autoIndex: false`); run `cd backend && npm run db:init` explicitly when ready.
+- Date-range historical analytics, product-wise breakdowns and independent daily PDF exports are implemented in the reporting phase below.
+- Native iOS/Android runtime verification (tab bar, compact date picker, pull-to-refresh) remains pending until tested on a simulator or physical device.
+
+## Daily reports and historical analytics
+
+The Analytics tab provides date-range trends and detailed breakdowns. Daily reports are accessible from Home, Analytics, Purchases and Sales. Each report shares the business date stored in the ledger, supports drill-down to saved purchases, receipts and dispatch invoices, and offers independent A4 print and PDF sharing.
+
+### Read-only API contract
+
+All responses use the existing `{ data: ... }` envelope and error format.
+
+| Endpoint | Query | Data |
+| --- | --- | --- |
+| `GET /reports/purchases` | `businessDate` | Purchase totals, supplier and product breakdowns, finalized invoices and payment receipts |
+| `GET /reports/sales` | `businessDate` | Settled sales, pending dispatches, driver and product breakdowns, dispatch line snapshots |
+| `GET /reports/daily` | `businessDate` | Combined summary and both sets of breakdowns and records |
+| `GET /analytics` | `startDate`, `endDate` | Period summary, inclusive daily trend, product/supplier/driver breakdowns |
+
+Daily dates default to the current Asia/Kolkata business date. Both range boundaries are required in `YYYY-MM-DD` format, up to 366 inclusive days. Invalid or reversed dates and unexpected query keys receive HTTP 400. Every day in the range is returned, including zero-activity days. The daily response retains the dashboard's original `purchases`, `payments`, `sales`, `drivers`, and `salesMinusPurchasesMinor` fields.
+
+Reports load dated canonical records and batch purchase-credit and payment-allocation queries by purchase ID. The existing invoice and dispatch serialization logic provides historical names, prices and line amounts. Analytics groups products and drivers by stable ID and compatible unit, with crate-packaged purchase quantities expressed in pieces. Return rate is rounded to two decimal places from finalized good and damaged returns divided by dispatched quantities, with `null` for a zero denominator. Good and damaged return quantities and amounts are displayed separately, and dispatched crate packaging is expressed in pieces. Pending quantities and values have separate fields. Outstanding balances are current balances of finalized invoices issued within the selected date range, including recorded allocations made after the range ends. Payments on the trend follow receipt dates independently of invoice dates. No report writes to the database.
+
+The mobile UI has date presets, native date inputs, range validation, accessible grouped daily bars, horizontally scrollable tables with progressive row display and product/driver breakdown searches. The PDF generator uses the same table values as the screen and escapes every dynamic string. The existing print actions supply native print/share and web printing. Detailed reports and analytics require the updated backend to be deployed, and report data is fetched on focus, on refresh and after transaction writes.
+
+Verification covers exact return-rate rounding and zero denominators, date boundaries and inactive dates, supplier credit and payment allocation reconciliation, settled versus cancelled/pending dispatches, successful report route responses, and escaped print HTML. The payments and driver-sales integration suites use separate temporary Atlas databases and remove them after testing. Mobile and backend type checks, mobile lint and automated tests pass. Android bundle/runtime smoke checks pass, and the iOS bundle compiles. iOS simulator testing requires Xcode simulator tooling.

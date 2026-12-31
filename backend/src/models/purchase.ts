@@ -164,6 +164,8 @@ purchaseSchema.pre("validate", function () {
 purchaseSchema.index({ invoiceNumber: 1 }, { unique: true });
 purchaseSchema.index({ idempotencyKey: 1 }, { unique: true });
 purchaseSchema.index({ businessDate: 1, status: 1 });
+purchaseSchema.index({ businessDate: -1, createdAt: -1, _id: -1 });
+purchaseSchema.index({ status: 1, businessDate: -1, createdAt: -1, _id: -1 });
 purchaseSchema.index({ supplierId: 1, businessDate: 1 });
 purchaseSchema.index({ "suppliers.supplierId": 1, businessDate: 1 });
 purchaseSchema.index({ "items.productId": 1, businessDate: 1 });

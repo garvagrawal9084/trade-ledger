@@ -6,7 +6,9 @@ export type DriverSaleStatus = "dispatched" | "finalized" | "cancelled";
 
 export type DriverSaleCreateLineInput = {
   productId: string;
-  dispatchedQuantity: string;
+  dispatchedQuantity: string | null;
+  crateCount: number | null;
+  loosePieces: number | null;
   saleUnitPriceMinor: number;
 };
 
@@ -21,6 +23,7 @@ export type DriverSaleCreateInput = {
 export type DriverSaleSettleLineInput = {
   productId: string;
   returnedQuantity: string;
+  damagedQuantity: string;
 };
 
 export type DriverSaleSettleInput = {
@@ -30,9 +33,12 @@ export type DriverSaleSettleInput = {
 
 export type DriverSaleEditLineInput = {
   productId: string;
-  dispatchedQuantity: string;
+  dispatchedQuantity: string | null;
+  crateCount: number | null;
+  loosePieces: number | null;
   saleUnitPriceMinor: number;
   returnedQuantity?: string;
+  damagedQuantity?: string;
 };
 
 export type DriverSaleEditInput = {
@@ -142,14 +148,23 @@ export function compareDecimals(left: string, right: string): -1 | 0 | 1 {
   return 0;
 }
 
-export function subtractDecimals(left: string, right: string): string {
+export function addDecimals(left: string, right: string): string {
+  const a = parseDecimalParts(left);
+  const b = parseDecimalParts(right);
+  const exponent = Math.min(a.exponent, b.exponent);
+  const leftInt = a.coefficient * 10n ** BigInt(a.exponent - exponent);
+  const rightInt = b.coefficient * 10n ** BigInt(b.exponent - exponent);
+  return formatDecimalParts(leftInt + rightInt, exponent);
+}
+
+export function subtractDecimals(left: string, right: string, message = "Returned quantity cannot exceed the dispatched quantity."): string {
   const a = parseDecimalParts(left);
   const b = parseDecimalParts(right);
   const exponent = Math.min(a.exponent, b.exponent);
   const leftInt = a.coefficient * 10n ** BigInt(a.exponent - exponent);
   const rightInt = b.coefficient * 10n ** BigInt(b.exponent - exponent);
   if (rightInt > leftInt) {
-    throw new Error("Returned quantity cannot exceed the dispatched quantity.");
+    throw new Error(message);
   }
   return formatDecimalParts(leftInt - rightInt, exponent);
 }
@@ -173,27 +188,42 @@ export function calculateSettledLine(
   dispatchedQuantity: string,
   returnedQuantity: string,
   saleUnitPriceMinor: number,
+  damagedQuantity = "0",
 ) {
   const dispatched = calculateDispatchLine(dispatchedQuantity, saleUnitPriceMinor);
   const normalizedReturned = normalizeDecimalQuantity(returnedQuantity);
-  const soldQuantity = subtractDecimals(dispatched.dispatchedQuantity, normalizedReturned);
+  const normalizedDamaged = normalizeDecimalQuantity(damagedQuantity);
+  const totalReturned = addDecimals(normalizedReturned, normalizedDamaged);
+  const soldQuantity = subtractDecimals(
+    dispatched.dispatchedQuantity,
+    totalReturned,
+    "Good and damaged returns together cannot exceed the dispatched quantity.",
+  );
 
   const returnedUnits = toRational(normalizedReturned);
-  const returnAmount = roundHalfUp(
-    returnedUnits.numerator * BigInt(saleUnitPriceMinor),
-    returnedUnits.denominator,
+  const rawReturnAmount = minor(
+    roundHalfUp(returnedUnits.numerator * BigInt(saleUnitPriceMinor), returnedUnits.denominator),
   );
-  const returnAmountMinor = minor(returnAmount);
-  if (returnAmountMinor > dispatched.grossAmountMinor) {
-    throw new Error("Return amount cannot exceed the gross dispatch amount.");
+  const returnAmountMinor = Math.min(rawReturnAmount, dispatched.grossAmountMinor);
+
+  let damageReturnAmountMinor = 0;
+  if (compareDecimals(normalizedDamaged, "0") > 0) {
+    const damagedUnits = toRational(normalizedDamaged);
+    const rawDamageAmount = minor(
+      roundHalfUp(damagedUnits.numerator * BigInt(saleUnitPriceMinor), damagedUnits.denominator),
+    );
+    damageReturnAmountMinor = Math.min(rawDamageAmount, dispatched.grossAmountMinor - returnAmountMinor);
   }
+
   return {
     dispatchedQuantity: dispatched.dispatchedQuantity,
     returnedQuantity: normalizedReturned,
+    damagedQuantity: normalizedDamaged,
     soldQuantity,
     grossAmountMinor: dispatched.grossAmountMinor,
     returnAmountMinor,
-    netSalesAmountMinor: dispatched.grossAmountMinor - returnAmountMinor,
+    damageReturnAmountMinor,
+    netSalesAmountMinor: dispatched.grossAmountMinor - returnAmountMinor - damageReturnAmountMinor,
   };
 }
 
@@ -225,6 +255,13 @@ function readMoney(value: unknown, field: string) {
 function readVersion(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw invalidInput("version must be a nonnegative integer.");
+  }
+  return value;
+}
+
+function readNonnegativeInteger(value: unknown, field: string) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw invalidInput(`${field} must be a nonnegative whole number.`);
   }
   return value;
 }
@@ -265,6 +302,35 @@ function positiveInteger(value: unknown, field: string, fallback: number) {
   return parsed;
 }
 
+function parseDispatchQuantityFields(row: Record<string, unknown>, saleUnitPriceMinor: number) {
+  const hasCrateInput = Object.hasOwn(row, "crateCount") || Object.hasOwn(row, "loosePieces");
+  if (hasCrateInput) {
+    if (!Object.hasOwn(row, "crateCount")) {
+      throw invalidInput("Enter the number of crates.");
+    }
+    const crateCount = readNonnegativeInteger(row.crateCount, "crateCount");
+    const loosePieces = row.loosePieces === undefined ? 0 : readNonnegativeInteger(row.loosePieces, "loosePieces");
+    if (crateCount === 0 && loosePieces === 0) {
+      throw invalidInput("Enter at least one crate or loose piece.");
+    }
+    const dispatchedQuantity =
+      row.dispatchedQuantity === undefined || row.dispatchedQuantity === null
+        ? null
+        : readQuantityString(row.dispatchedQuantity, "dispatched quantity", { allowZero: false });
+    return { dispatchedQuantity, crateCount, loosePieces };
+  }
+
+  const dispatchedQuantity = readQuantityString(row.dispatchedQuantity, "dispatched quantity", {
+    allowZero: false,
+  });
+  try {
+    calculateDispatchLine(dispatchedQuantity, saleUnitPriceMinor);
+  } catch (error) {
+    throw invalidInput(error instanceof Error ? error.message : "Invalid dispatch line amount.");
+  }
+  return { dispatchedQuantity, crateCount: null as number | null, loosePieces: null as number | null };
+}
+
 export function parseDriverSaleCreateInput(body: unknown): DriverSaleCreateInput {
   const input = readObject(body);
   allowFields(input, ["businessDate", "driverId", "areaId", "idempotencyKey", "items"], "dispatch");
@@ -291,22 +357,19 @@ export function parseDriverSaleCreateInput(body: unknown): DriverSaleCreateInput
   const seenProducts = new Set<string>();
   const items = input.items.map(entry => {
     const row = readObject(entry, "Each dispatch line must be an object.");
-    allowFields(row, ["productId", "dispatchedQuantity", "saleUnitPriceMinor"], "dispatch line");
+    allowFields(
+      row,
+      ["productId", "dispatchedQuantity", "crateCount", "loosePieces", "saleUnitPriceMinor"],
+      "dispatch line",
+    );
     const productId = readObjectId(row.productId, "productId");
     if (seenProducts.has(productId)) {
       throw invalidInput("A product can appear only once per dispatch.");
     }
     seenProducts.add(productId);
-    const dispatchedQuantity = readQuantityString(row.dispatchedQuantity, "dispatched quantity", {
-      allowZero: false,
-    });
     const saleUnitPriceMinor = readMoney(row.saleUnitPriceMinor, "saleUnitPriceMinor");
-    try {
-      calculateDispatchLine(dispatchedQuantity, saleUnitPriceMinor);
-    } catch (error) {
-      throw invalidInput(error instanceof Error ? error.message : "Invalid dispatch line amount.");
-    }
-    return { productId, dispatchedQuantity, saleUnitPriceMinor };
+    const { dispatchedQuantity, crateCount, loosePieces } = parseDispatchQuantityFields(row, saleUnitPriceMinor);
+    return { productId, dispatchedQuantity, crateCount, loosePieces, saleUnitPriceMinor };
   });
 
   return { businessDate: input.businessDate, driverId, areaId, idempotencyKey, items };
@@ -324,7 +387,7 @@ export function parseDriverSaleSettleInput(body: unknown): DriverSaleSettleInput
   const seenProducts = new Set<string>();
   const items = input.items.map(entry => {
     const row = readObject(entry, "Each settlement line must be an object.");
-    allowFields(row, ["productId", "returnedQuantity"], "settlement line");
+    allowFields(row, ["productId", "returnedQuantity", "damagedQuantity"], "settlement line");
     const productId = readObjectId(row.productId, "productId");
     if (seenProducts.has(productId)) {
       throw invalidInput("A product can appear only once in settlement.");
@@ -333,7 +396,11 @@ export function parseDriverSaleSettleInput(body: unknown): DriverSaleSettleInput
     const returnedQuantity = readQuantityString(row.returnedQuantity, "returned quantity", {
       allowZero: true,
     });
-    return { productId, returnedQuantity };
+    const damagedQuantity =
+      row.damagedQuantity === undefined
+        ? "0"
+        : readQuantityString(row.damagedQuantity, "damaged quantity", { allowZero: true });
+    return { productId, returnedQuantity, damagedQuantity };
   });
 
   return { version, items };
@@ -360,7 +427,7 @@ export function parseDriverSaleEditInput(body: unknown): DriverSaleEditInput {
     const row = readObject(entry, "Each invoice line must be an object.");
     allowFields(
       row,
-      ["productId", "dispatchedQuantity", "saleUnitPriceMinor", "returnedQuantity"],
+      ["productId", "dispatchedQuantity", "crateCount", "loosePieces", "saleUnitPriceMinor", "returnedQuantity", "damagedQuantity"],
       "invoice line",
     );
     const productId = readObjectId(row.productId, "productId");
@@ -368,34 +435,46 @@ export function parseDriverSaleEditInput(body: unknown): DriverSaleEditInput {
       throw invalidInput("A product can appear only once per invoice.");
     }
     seenProducts.add(productId);
-    const dispatchedQuantity = readQuantityString(row.dispatchedQuantity, "dispatched quantity", {
-      allowZero: false,
-    });
     const saleUnitPriceMinor = readMoney(row.saleUnitPriceMinor, "saleUnitPriceMinor");
+    const { dispatchedQuantity, crateCount, loosePieces } = parseDispatchQuantityFields(row, saleUnitPriceMinor);
+
     let returnedQuantity: string | undefined;
+    let damagedQuantity: string | undefined;
     if (row.returnedQuantity !== undefined && row.returnedQuantity !== null) {
       returnedQuantity = readQuantityString(row.returnedQuantity, "returned quantity", {
         allowZero: true,
       });
-      if (compareDecimals(returnedQuantity, dispatchedQuantity) > 0) {
-        throw invalidInput("Returned quantity cannot exceed the dispatched quantity.");
-      }
-      try {
-        calculateSettledLine(dispatchedQuantity, returnedQuantity, saleUnitPriceMinor);
-      } catch (error) {
-        throw invalidInput(error instanceof Error ? error.message : "Invalid invoice line amounts.");
-      }
-    } else {
-      try {
-        calculateDispatchLine(dispatchedQuantity, saleUnitPriceMinor);
-      } catch (error) {
-        throw invalidInput(error instanceof Error ? error.message : "Invalid dispatch line amount.");
+    }
+    if (row.damagedQuantity !== undefined && row.damagedQuantity !== null) {
+      damagedQuantity = readQuantityString(row.damagedQuantity, "damaged quantity", {
+        allowZero: true,
+      });
+      if (returnedQuantity === undefined) {
+        throw invalidInput("Confirm the good returned quantity along with damaged quantity.");
       }
     }
 
-    return returnedQuantity === undefined
-      ? { productId, dispatchedQuantity, saleUnitPriceMinor }
-      : { productId, dispatchedQuantity, saleUnitPriceMinor, returnedQuantity };
+    if (dispatchedQuantity !== null && returnedQuantity !== undefined) {
+      const dmg = damagedQuantity ?? "0";
+      if (compareDecimals(addDecimals(returnedQuantity, dmg), dispatchedQuantity) > 0) {
+        throw invalidInput("Good and damaged returns together cannot exceed the dispatched quantity.");
+      }
+      try {
+        calculateSettledLine(dispatchedQuantity, returnedQuantity, saleUnitPriceMinor, dmg);
+      } catch (error) {
+        throw invalidInput(error instanceof Error ? error.message : "Invalid invoice line amounts.");
+      }
+    }
+
+    return {
+      productId,
+      dispatchedQuantity,
+      crateCount,
+      loosePieces,
+      saleUnitPriceMinor,
+      ...(returnedQuantity === undefined ? {} : { returnedQuantity }),
+      ...(damagedQuantity === undefined ? {} : { damagedQuantity }),
+    };
   });
 
   return { version, businessDate: input.businessDate, driverId, areaId, reason, items };
@@ -444,7 +523,15 @@ export function parseDriverSaleListOptions(query: unknown): DriverSaleListOption
   return { page, limit, driverId, areaId, status, businessDate };
 }
 
-function sortedCreateLines(lines: readonly DriverSaleCreateLineInput[]) {
+type MatchableCreateLine = {
+  productId: string;
+  dispatchedQuantity?: string | null;
+  crateCount?: number | null;
+  loosePieces?: number | null;
+  saleUnitPriceMinor: number;
+};
+
+function sortedCreateLines<T extends MatchableCreateLine>(lines: readonly T[]) {
   return [...lines].sort((left, right) => left.productId.localeCompare(right.productId));
 }
 
@@ -453,7 +540,7 @@ export function dispatchMatchesCreateInput(
     businessDate: string;
     driverId: string;
     areaId?: string | null;
-    items: readonly DriverSaleCreateLineInput[];
+    items: readonly MatchableCreateLine[];
   },
   input: DriverSaleCreateInput,
 ): boolean {
@@ -469,16 +556,27 @@ export function dispatchMatchesCreateInput(
   const left = sortedCreateLines(
     existing.items.map(item => ({
       productId: item.productId.toLowerCase(),
-      dispatchedQuantity: normalizeDecimalQuantity(item.dispatchedQuantity),
+      dispatchedQuantity: item.dispatchedQuantity == null ? null : normalizeDecimalQuantity(item.dispatchedQuantity),
+      crateCount: item.crateCount ?? null,
+      loosePieces: item.loosePieces ?? null,
       saleUnitPriceMinor: item.saleUnitPriceMinor,
     })),
   );
   const right = sortedCreateLines(input.items);
 
-  return left.every(
-    (item, index) =>
-      item.productId === right[index].productId &&
-      item.dispatchedQuantity === right[index].dispatchedQuantity &&
-      item.saleUnitPriceMinor === right[index].saleUnitPriceMinor,
-  );
+  return left.every((item, index) => {
+    const target = right[index];
+    if (
+      item.productId !== target.productId ||
+      item.saleUnitPriceMinor !== target.saleUnitPriceMinor ||
+      item.crateCount !== target.crateCount ||
+      item.loosePieces !== target.loosePieces
+    ) {
+      return false;
+    }
+    if (target.crateCount !== null && target.dispatchedQuantity === null) {
+      return true;
+    }
+    return item.dispatchedQuantity === target.dispatchedQuantity;
+  });
 }

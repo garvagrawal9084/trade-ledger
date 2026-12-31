@@ -70,6 +70,8 @@ paymentSchema.pre("validate", function () {
 paymentSchema.index({ receiptNumber: 1 }, { unique: true });
 paymentSchema.index({ idempotencyKey: 1 }, { unique: true });
 paymentSchema.index({ businessDate: 1, status: 1 });
+paymentSchema.index({ businessDate: -1, createdAt: -1, _id: -1 });
+paymentSchema.index({ status: 1, businessDate: -1, createdAt: -1, _id: -1 });
 paymentSchema.index({ "allocations.purchaseId": 1 });
 
 export const Payment = model("Payment", paymentSchema, "payments");

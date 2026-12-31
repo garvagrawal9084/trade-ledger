@@ -10,5 +10,7 @@ const driverSchema = new Schema(
 );
 
 driverSchema.index({ active: 1, name: 1 });
+driverSchema.index({ name: 1, _id: 1 });
+driverSchema.index({ active: 1, name: 1, _id: 1 });
 
 export const Driver = model("Driver", driverSchema, "drivers");

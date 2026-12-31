@@ -2,18 +2,21 @@ export class ApiError extends Error {
   readonly code: string;
   readonly status?: number;
   readonly requestId?: string;
+  readonly retryAfterMs?: number;
 
   constructor(
     message: string,
     code: string,
     status?: number,
     requestId?: string,
+    retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
     this.requestId = requestId;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -23,16 +26,22 @@ export type RequestOptions = {
   signal?: AbortSignal;
 };
 
-const readTimeoutMs = 15000;
+const readTimeoutsMs = [7000, 8000, 8000];
 const writeTimeoutMs = 30000;
-const retryDelayMs = 500;
-const retryableStatuses = new Set([408, 500, 502, 503, 504]);
+const maxRetryDelayMs = 5000;
+const retryableStatuses = new Set([408, 429, 500, 502, 503, 504]);
 
 function cancelledRequest() {
   return new ApiError("Request cancelled.", "REQUEST_CANCELLED");
 }
 
-async function requestOnce(url: string, options: RequestOptions): Promise<unknown> {
+function readRetryAfter(value: string | null) {
+  if (!value) return undefined;
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(delay) ? Math.max(0, delay) : undefined;
+}
+
+async function requestOnce(url: string, options: RequestOptions, timeoutMs: number): Promise<unknown> {
   if (options.signal?.aborted) throw cancelledRequest();
 
   const controller = new AbortController();
@@ -40,15 +49,19 @@ async function requestOnce(url: string, options: RequestOptions): Promise<unknow
   options.signal?.addEventListener("abort", abort, { once: true });
 
   const method = options.method ?? "GET";
-  const timeoutMs = method === "GET" ? readTimeoutMs : writeTimeoutMs;
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, timeoutMs);
+  let rejectOnAbort: () => void = () => {};
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectOnAbort = () => reject(cancelledRequest());
+    controller.signal.addEventListener("abort", rejectOnAbort, { once: true });
+  });
 
   try {
-    const response = await fetch(url, {
+    const responseWithBody = fetch(url, {
       method,
       headers: {
         Accept: "application/json",
@@ -56,9 +69,9 @@ async function requestOnce(url: string, options: RequestOptions): Promise<unknow
       },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,
-    });
+    }).then(async response => ({ response, body: await response.text() }));
 
-    const body = await response.text();
+    const { response, body } = await Promise.race([responseWithBody, aborted]);
     if (controller.signal.aborted) throw cancelledRequest();
 
     const requestId = response.headers.get("X-Request-Id") ??
@@ -82,6 +95,7 @@ async function requestOnce(url: string, options: RequestOptions): Promise<unknow
         "code" in detail && typeof detail.code === "string" ? detail.code : "API_ERROR",
         response.status,
         "requestId" in detail && typeof detail.requestId === "string" ? detail.requestId : requestId,
+        readRetryAfter(response.headers.get("Retry-After")),
       );
     }
 
@@ -99,40 +113,115 @@ async function requestOnce(url: string, options: RequestOptions): Promise<unknow
   } finally {
     clearTimeout(timeout);
     options.signal?.removeEventListener("abort", abort);
+    controller.signal.removeEventListener("abort", rejectOnAbort);
   }
 }
 
-function waitBeforeRetry(signal?: AbortSignal) {
-  return new Promise<void>(resolve => {
+function waitBeforeRetry(delayMs: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
-      resolve();
+      reject(cancelledRequest());
       return;
     }
 
-    const finish = () => {
+    const cancel = () => {
       clearTimeout(timer);
-      signal?.removeEventListener("abort", finish);
-      resolve();
+      reject(cancelledRequest());
     };
-    const timer = setTimeout(finish, retryDelayMs);
-    signal?.addEventListener("abort", finish, { once: true });
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    }, delayMs);
+    signal?.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+async function readWithRetry(url: string, options: RequestOptions): Promise<unknown> {
+  for (const [attempt, timeoutMs] of readTimeoutsMs.entries()) {
+    try {
+      return await requestOnce(url, options, timeoutMs);
+    } catch (error) {
+      const retryable = error instanceof ApiError && (
+        error.code === "NETWORK_ERROR" || error.code === "REQUEST_TIMEOUT" ||
+        retryableStatuses.has(error.status ?? 0)
+      );
+      if (!retryable || options.signal?.aborted || attempt === readTimeoutsMs.length - 1) throw error;
+
+      const backoff = 250 * 2 ** attempt;
+      const delay = Math.max(backoff + Math.random() * backoff, error.retryAfterMs ?? 0);
+      // A server asking for a longer cooldown should be respected.
+      if (delay > maxRetryDelayMs) throw error;
+      await waitBeforeRetry(delay, options.signal);
+    }
+  }
+  throw new ApiError("Unable to complete the request.", "REQUEST_FAILED");
+}
+
+type PendingRead = {
+  controller: AbortController;
+  promise: Promise<unknown>;
+  subscribers: number;
+};
+
+const pendingReads = new Map<string, PendingRead>();
+
+function removeRead(url: string, read: PendingRead) {
+  if (pendingReads.get(url) === read) pendingReads.delete(url);
+}
+
+function sharedRead(url: string, signal?: AbortSignal): Promise<unknown> {
+  if (signal?.aborted) return Promise.reject(cancelledRequest());
+
+  let read = pendingReads.get(url);
+  if (!read) {
+    const controller = new AbortController();
+    const pending: PendingRead = {
+      controller,
+      subscribers: 0,
+      promise: readWithRetry(url, { signal: controller.signal }).finally(() => removeRead(url, pending)),
+    };
+    pendingReads.set(url, pending);
+    read = pending;
+  }
+  const pending = read;
+  pending.subscribers++;
+
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return false;
+      finished = true;
+      signal?.removeEventListener("abort", cancel);
+      pending.subscribers--;
+      return true;
+    };
+    const cancel = () => {
+      if (!finish()) return;
+      reject(cancelledRequest());
+      if (pending.subscribers === 0) {
+        removeRead(url, pending);
+        pending.controller.abort();
+      }
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    pending.promise.then(
+      value => { if (finish()) resolve(value); },
+      error => { if (finish()) reject(error); },
+    );
+    if (signal?.aborted) cancel();
   });
 }
 
 export async function requestJson(url: string, options: RequestOptions = {}): Promise<unknown> {
-  try {
-    return await requestOnce(url, options);
-  } catch (error) {
-    const retryable = error instanceof ApiError && (
-      error.code === "NETWORK_ERROR" || error.code === "REQUEST_TIMEOUT" ||
-      retryableStatuses.has(error.status ?? 0)
-    );
-    if ((options.method ?? "GET") !== "GET" || options.signal?.aborted || !retryable) {
-      throw error;
-    }
+  if ((options.method ?? "GET") === "GET") {
+    return sharedRead(url, options.signal);
+  }
 
-    // Only reads can be retried safely after an uncertain network response.
-    await waitBeforeRetry(options.signal);
-    return requestOnce(url, options);
+  // A new read after a mutation must see its own server response.
+  pendingReads.clear();
+  try {
+    return await requestOnce(url, options, writeTimeoutMs);
+  } finally {
+    pendingReads.clear();
   }
 }
