@@ -6,12 +6,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
 import { AmbientBackdrop } from "@/components/ui/ambient-backdrop";
 import { DocumentHero } from "@/components/ui/document-hero";
+import { FormField } from "@/components/ui/form-field";
+import { FormSection } from "@/components/ui/form-section";
 import { StatePanel } from "@/components/ui/state-panel";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { SummaryCard, SummaryRow } from "@/components/ui/summary-card";
 import { formatBusinessDate } from "@/features/purchases/business-date";
-import { getPurchase } from "@/features/purchases/purchase-api";
+import { cancelPurchase, getPurchase } from "@/features/purchases/purchase-api";
 import { errorMessage } from "@/services/api";
+import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
@@ -27,6 +30,19 @@ function statusLabel(status: string) {
   return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
 }
 
+function formatTimestamp(iso: string) {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return iso;
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
 export default function SavedPurchase() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
@@ -35,6 +51,11 @@ export default function SavedPurchase() {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [reload, setReload] = useState(0);
+
+  const [showCancelForm, setShowCancelForm] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const loadPurchase = useCallback((signal?: AbortSignal) => {
     getPurchase(id, signal)
@@ -66,6 +87,28 @@ export default function SavedPurchase() {
     setReload(value => value + 1);
   }
 
+  async function confirmCancel() {
+    if (!result || cancelling) return;
+    const trimmed = cancelReason.trim();
+    if (!trimmed) {
+      setCancelError("Enter a reason for cancelling this purchase invoice.");
+      return;
+    }
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      const updated = await cancelPurchase(result.id, trimmed, result.version);
+      setResult(updated);
+      useLedgerStore.getState().markReportsDirty();
+      setShowCancelForm(false);
+      setCancelReason("");
+    } catch (failure) {
+      setCancelError(errorMessage(failure));
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   if (!result) {
     return (
       <StatePanel
@@ -81,6 +124,9 @@ export default function SavedPurchase() {
   const displayNumber = result.supplierInvoiceNumber ?? result.invoiceNumber;
   const itemCount = result.suppliers.reduce((sum, supplier) => sum + supplier.items.length, 0);
   const showDiscount = result.discountTotalMinor !== null && result.discountTotalMinor > 0;
+  const isCancelled = result.status === "cancelled";
+  const isFinalized = result.status === "finalized";
+  const cancellationEntry = result.auditLogs.find(entry => entry.action === "cancelled");
 
   return (
     <View className="flex-1 bg-canvas dark:bg-canvas-dark">
@@ -111,23 +157,55 @@ export default function SavedPurchase() {
           title={displayNumber}
           subtitle={result.supplierInvoiceNumber ? `System ref · ${result.invoiceNumber}` : undefined}
           statusLabel={statusLabel(result.status)}
-          metricLabel="Total payable"
+          metricLabel={isCancelled ? "Original payable (cancelled)" : "Total payable"}
           metricValue={result.payableMinor === null ? "Draft" : formatMoney(result.payableMinor)}
-          tone="cobalt"
+          strikethroughMetric={isCancelled}
+          tone={isCancelled ? "rose" : "cobalt"}
           meta={[
             { label: "Date", value: formatBusinessDate(result.businessDate), tabular: true },
             { label: "Suppliers", value: String(result.supplierCount), tabular: true },
             { label: "Items", value: String(itemCount), tabular: true },
+            { label: "Revision", value: `v${result.version + 1}`, tabular: true },
           ]}
         />
 
-        <ActionButton
-          label="Print / Save PDF"
-          subtle
-          icon={{ ios: "printer", android: "print", web: "print" }}
-          onPress={() => router.push({ pathname: "/purchases/print/[id]", params: { id: result.id } })}
-          testID="open-invoice-print"
-        />
+        <View className="flex-row gap-4">
+          {isFinalized ? (
+            <ActionButton
+              label="Edit invoice"
+              subtle
+              icon={{ ios: "pencil", android: "edit", web: "edit" }}
+              onPress={() => router.push({ pathname: "/purchases/edit/[id]", params: { id: result.id } })}
+              testID="edit-purchase-invoice"
+              style={{ flex: 1 }}
+            />
+          ) : null}
+          <ActionButton
+            label="Print / Save PDF"
+            subtle
+            icon={{ ios: "printer", android: "print", web: "print" }}
+            onPress={() => router.push({ pathname: "/purchases/print/[id]", params: { id: result.id } })}
+            testID="open-invoice-print"
+            style={isFinalized ? undefined : { flex: 1 }}
+          />
+        </View>
+
+        {isCancelled && cancellationEntry ? (
+          <View
+            className="gap-2 rounded-2xl border border-danger bg-dangersoft p-4 dark:border-danger-dark dark:bg-dangersoft-dark"
+            style={{ borderCurve: "continuous" }}
+          >
+            <Text className="text-meta font-semibold uppercase tracking-widest text-danger dark:text-danger-dark">
+              Invoice cancelled
+            </Text>
+            <Text className="text-body font-semibold text-danger dark:text-danger-dark">
+              {cancellationEntry.reason}
+            </Text>
+            <Text className="text-meta text-danger dark:text-danger-dark" style={tabularNums}>
+              {formatTimestamp(cancellationEntry.createdAt)} · Excluded from purchase totals &amp; payables
+            </Text>
+          </View>
+        ) : null}
 
         {/* Supplier line-item breakdowns */}
         <View className="gap-4">
@@ -276,7 +354,7 @@ export default function SavedPurchase() {
                         : "—"}
                     </Text>
                   </View>
-                  {result.status === "finalized" && supplier.payableMinor !== null && supplier.outstandingMinor !== null ? (
+                  {isFinalized && supplier.payableMinor !== null && supplier.outstandingMinor !== null ? (
                     <>
                       <SummaryRow label="Paid" value={formatMoney(supplier.paidMinor)} tone="muted" />
                       <SummaryRow
@@ -308,10 +386,10 @@ export default function SavedPurchase() {
 
         <SummaryCard
           title="Payment summary"
-          totalLabel="Total payable"
+          totalLabel={isCancelled ? "Original payable" : "Total payable"}
           totalValue={result.payableMinor !== null ? formatMoney(result.payableMinor) : "Draft"}
           footer={
-            result.status === "finalized" && result.payableMinor !== null && result.outstandingMinor !== null ? (
+            isFinalized && result.payableMinor !== null && result.outstandingMinor !== null ? (
               <>
                 <SummaryRow label="Total paid" value={formatMoney(result.paidMinor)} tone="muted" />
                 <SummaryRow
@@ -398,6 +476,82 @@ export default function SavedPurchase() {
               </Link>
             ))}
           </View>
+        ) : null}
+
+        {result.auditLogs.length > 0 ? (
+          <FormSection title="Edit & cancellation history">
+            {result.auditLogs.map((entry, index) => (
+              <View
+                key={entry.id}
+                className={`gap-1 ${
+                  index < result.auditLogs.length - 1 ? "border-b border-line pb-4 dark:border-line-dark" : ""
+                }`}
+              >
+                <View className="flex-row items-center justify-between gap-2">
+                  <StatusBadge
+                    label={entry.action === "cancelled" ? "Cancelled" : "Edited"}
+                    tone={entry.action === "cancelled" ? "danger" : "cobalt"}
+                  />
+                  <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                    {formatTimestamp(entry.createdAt)}
+                  </Text>
+                </View>
+                <Text className="text-body text-ink dark:text-ink-dark">{entry.reason}</Text>
+                <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                  Replaced revision v{entry.previousVersion + 1}
+                </Text>
+              </View>
+            ))}
+          </FormSection>
+        ) : null}
+
+        {!isCancelled ? (
+          showCancelForm ? (
+            <FormSection title="Cancel this purchase invoice">
+              <Text className="text-body text-muted dark:text-muted-dark">
+                Cancelling keeps this invoice in history for auditing, reverses its credit balance changes (if unused), and excludes it from totals.
+                {result.payments.length > 0 ? " Cancel linked payment receipt(s) first." : ""}
+              </Text>
+              <FormField
+                label="Cancellation reason"
+                value={cancelReason}
+                onChangeText={value => { setCancelReason(value); setCancelError(null); }}
+                placeholder="e.g. Entered duplicate invoice or wrong supplier"
+                maxLength={500}
+                multiline
+                error={cancelError ?? undefined}
+                testID="purchase-cancel-reason"
+              />
+              <View className="flex-row gap-4">
+                <ActionButton
+                  label="Keep invoice"
+                  secondary
+                  compact
+                  disabled={cancelling}
+                  onPress={() => { setShowCancelForm(false); setCancelError(null); }}
+                  style={{ flex: 1 }}
+                />
+                <ActionButton
+                  label={cancelling ? "Cancelling…" : "Confirm cancel"}
+                  destructive
+                  compact
+                  busy={cancelling}
+                  disabled={cancelling}
+                  onPress={() => void confirmCancel()}
+                  style={{ flex: 1 }}
+                  testID="confirm-cancel-purchase"
+                />
+              </View>
+            </FormSection>
+          ) : (
+            <ActionButton
+              label="Cancel invoice"
+              destructive
+              icon={{ ios: "xmark.circle", android: "cancel", web: "cancel" }}
+              onPress={() => setShowCancelForm(true)}
+              testID="cancel-purchase-invoice"
+            />
+          )
         ) : null}
       </ScrollView>
     </View>

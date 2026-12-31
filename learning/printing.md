@@ -22,6 +22,7 @@ Building PDFs from HTML gives us one reusable, print-safe layout system for ther
 - `src/features/printing/invoice-paper-preview.tsx`: Shows a sandboxed `<iframe sandbox="">` preview on web and a faithful React Native paper preview on mobile without adding a WebView dependency.
 - `src/features/printing/transaction-documents.ts`: Converts saved payment receipts and driver dispatches into A4 document data. For a pending dispatch, the return and net sales columns display "Pending" until settlement has been saved. Cancelled transactions display their original amounts and an exclusion notice.
 - `src/features/printing/a4-document-html.ts`: Uses one escaped, print-safe HTML template for receipts, driver statements and daily reports, with page-break-safe rows and repeating table headers.
+- A4 payment receipts are portrait. Driver statements and daily reports are landscape so wide financial tables have room for quantities and monetary values. The print dimensions and CSS page orientation are kept consistent.
 - `src/features/printing/a4-print-actions.tsx`: Provides print and PDF buttons with a shared action lock and result messages. The transaction previews and date-specific report screens disable exports until the current records have loaded successfully.
 
 ## Practical example

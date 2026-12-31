@@ -1,6 +1,6 @@
 # MongoDB database schema
 
-The database uses thirteen collections. An invoice, payment or dispatch is an independent document with its own business date and reference. Product, area and driver records are stored separately and reused across transactions.
+The database uses fourteen collections. An invoice, payment, dispatch or damage handover is an independent document with its own business date and reference. Product, area and driver records are stored separately and reused across transactions.
 
 ## Collections and relationships
 
@@ -91,16 +91,20 @@ An allocation has a `purchaseId` and `amountMinor`. The model rejects duplicate 
 
 ## `driverSales`
 
-The dispatch document contains `businessDate`, unique `dispatchNumber`, unique `idempotencyKey`, `driverId`, `driverName`, nullable `areaId` and `areaName` snapshots (required for new dispatches; nullable for legacy records), `currency`, `items`, and the recorded totals `grossTotalMinor`, `returnTotalMinor` and `netSalesTotalMinor`.
+The dispatch document contains `businessDate`, unique `dispatchNumber`, unique `idempotencyKey`, `driverId`, `driverName`, nullable `areaId` and `areaName` snapshots (required for new dispatches; nullable for legacy records), `currency`, `items`, and the recorded totals `grossTotalMinor`, `returnTotalMinor`, nullable `damageReturnTotalMinor`, and `netSalesTotalMinor`.
 
-Each item contains the product ID, name and unit snapshots, `saleUnitPriceMinor`, `dispatchedQuantity`, `returnedQuantity`, `soldQuantity`, `grossAmountMinor`, `returnAmountMinor` and `netSalesAmountMinor`.
+Each item contains the product ID, name and unit snapshots, nullable crate snapshots (`piecesPerCrate`, `crateCount`, `loosePieces`), `saleUnitPriceMinor`, `dispatchedQuantity`, `returnedQuantity` (good unsold returns), nullable `damagedQuantity` (retailer damaged returns), `soldQuantity`, `grossAmountMinor`, `returnAmountMinor`, nullable `damageReturnAmountMinor` and `netSalesAmountMinor`.
 
-Its status is `draft`, `dispatched`, `finalized` or `cancelled`. A missing return is represented by null. Confirming zero returns requires storing decimal zero explicitly. Returns and sold quantities cannot exceed dispatch quantities and together must account for the dispatched quantity once both are recorded. Finalization requires confirmed return and net sales amounts.
+Its status is `draft`, `dispatched`, `finalized` or `cancelled`. A missing return is represented by null. Confirming zero returns requires storing decimal zero explicitly. Good returns, damaged returns (treated as 0 for legacy null lines) and sold quantities cannot exceed dispatch quantities and together must account for the dispatched quantity once recorded. Finalization requires confirmed return, damaged return and net sales amounts.
+
+## `damageHandovers`
+
+Stores supplier handovers of retailer-damaged bread collected from finalized `driverSales`. Contains `businessDate`, unique immutable `handoverNumber` (`HND-000001`), unique immutable `idempotencyKey`, `supplierId`, `supplierName`, `currency`, `items` (each referencing `driverSaleId`, `dispatchNumber`, `dispatchBusinessDate`, `driverId`, `driverName`, `productId`, `productName`, `unit`, nullable `piecesPerCrate`, positive `quantity` and `creditMinor`), `totalCreditMinor`, `creditBalanceAfterMinor`, optional `reference` and `notes`, and `status` (`recorded` or `cancelled`). Recording atomically increments `supplierCreditBalances`; cancelling verifies the credit has not been spent, decrements `supplierCreditBalances`, writes an immutable `auditLogs` entry (`entityType: "damageHandover"`), and releases the damaged quantity back to pending handover.
 
 ## `counters` and `auditLogs`
 
-- `counters` stores a sequence name as `_id` and a nonnegative integer `sequence`. No document-number generator or initial counter value is written during database setup.
-- `auditLogs` stores the financial entity type and ID, correction or cancellation action, reason, previous document version, previous record snapshot and creation time. It provides storage for historical revisions. Correction operations and their authorization policies have to be implemented before they are exposed to users.
+- `counters` stores a sequence name as `_id` and a nonnegative integer `sequence`. Sequences in use: `purchaseInvoice` (`PUR-`), `paymentReceipt` (`PAY-`), `driverDispatch` (`DSP-`), and `damageHandover` (`HND-`).
+- `auditLogs` stores the financial entity type (`purchase`, `payment`, `driverSale`, `damageHandover`) and ID, correction or cancellation action, reason, previous document version, previous record snapshot and creation time. It provides immutable history for edits and cancellations.
 
 ## Indexes
 
@@ -108,9 +112,10 @@ Its status is `draft`, `dispatched`, `finalized` or `cancelled`. A missing retur
 | --- | --- |
 | `products`, `suppliers`, `areas`, `drivers` | Active status and name |
 | `areaProducts` | Unique area and product pair, product and active status |
-| `purchases` | Unique invoice number, unique idempotency key, business date and status, supplier and date, product and date |
+| `purchases` | Unique invoice number, unique idempotency key, business date and status, status and descending date, supplier and date, product and date |
 | `payments` | Unique receipt number, unique idempotency key, business date and status, allocated purchase ID |
 | `driverSales` | Unique dispatch number, unique idempotency key, business date and status, driver and date, area and date, product and date |
+| `damageHandovers` | Unique handover number, unique idempotency key, descending date, status and descending date, supplier and date, dispatch and product pair |
 | `counters` | None required beyond the sequence key |
 | `auditLogs` | Entity type, entity ID and descending timestamp |
 
@@ -122,17 +127,15 @@ Confirmed and implemented in the codebase:
 
 - **Currency and business timezone:** Defaults to `INR` (minor units in paise) and `Asia/Kolkata` business dates (`YYYY-MM-DD`).
 - **Purchase LESS and damage credit policy:** Explicit discount modes (`none`, `percentage`, `perUnit`, `fixedLine`) apply to the full delivered quantity using exact `BigInt` decimal arithmetic and nearest-paise half-up rounding. Damage credits are entered manually per supplier, carried forward via `supplierCreditBalances` and `purchaseCredits`, and applied atomically up to available credit and invoice net total without reducing the current bill twice.
-- **Crate packaging (purchases):** Products with `unit: "crate"` require `piecesPerCrate`; purchase lines compute `quantity = crateCount × piecesPerCrate + loosePieces` server-side with `BigInt`, validate damage in pieces, and store immutable crate snapshots on `purchases.items`.
+- **Crate packaging (purchases & driver dispatches):** Products with `unit: "crate"` require `piecesPerCrate`; purchase and dispatch lines compute total pieces (`crateCount × piecesPerCrate + loosePieces`) server-side with `BigInt`, validate damage/returns in pieces, and store immutable crate snapshots.
+- **Purchase history filters, edits, and audited cancellation:** `GET /purchases` supports `status`, `businessDate` or `startDate`/`endDate`, `supplierId`, `productId`, and `invoiceNumber` filters. `PATCH /purchases/:id` and `POST /purchases/:id/cancel` run atomically inside MongoDB transactions with optimistic concurrency (`__v`), protect recorded payments and spent supplier credit, adjust `supplierCreditBalances` and `purchaseCredits`, and record immutable `auditLogs` entries.
 - **Payment allocations:** Independent receipts belong to one supplier, support partial and multi-invoice allocations, enforce `sum(allocations[].amountMinor) === amountMinor` (rejecting overpayments and unallocated/advance amounts), and use audited cancellation (`auditLogs`) instead of deletion.
-- **Numbering and idempotency:** Transaction writes require unique `idempotencyKey` values and generate sequential references via `counters`: `purchaseInvoice` (`PUR-000001`), `paymentReceipt` (`PAY-000001`), and `driverDispatch` (`DSP-000001`).
-- **Driver dispatch, pricing, and returns (Phase 1):** Area-specific selling prices (`areaProducts`, falling back to `products.defaultSalePriceMinor`) prefill new dispatches. Missing returns remain `null` until settled; confirming zero returns requires an explicit `"0"`. Open and finalized edits use optimistic concurrency (`__v`), and edits/cancellations write immutable `auditLogs` entries.
-- **Daily reporting (`GET /reports/daily`):** Aggregates finalized purchases, immediate damage deductions vs. carried-forward credits, recorded payments by `Payment.businessDate`, finalized sales, and pending dispatches locally in exact `BigInt` arithmetic and per-unit quantities.
+- **Numbering and idempotency:** Transaction writes require unique `idempotencyKey` values and generate sequential references via `counters`: `purchaseInvoice` (`PUR-000001`), `paymentReceipt` (`PAY-000001`), `driverDispatch` (`DSP-000001`), and `damageHandover` (`HND-000001`).
+- **Driver dispatch, pricing, and returns (Phase 1 & Phase 2):** Area-specific selling prices (`areaProducts`, falling back to `products.defaultSalePriceMinor`) prefill new dispatches. Settlement records both good unsold returns (`returnedQuantity`) and retailer-damaged returns (`damagedQuantity`), keeping `returned + damaged + sold === dispatched`. `damageHandovers` tracks handovers of damaged returns back to suppliers for credit into `supplierCreditBalances` (preventing double handovers or conflicting dispatch edits/cancellations).
+- **Daily reporting (`GET /reports/daily`):** Aggregates finalized purchases, immediate damage deductions vs. carried-forward credits, recorded payments by `Payment.businessDate`, finalized sales (separating good and damaged returns), and pending dispatches in exact `BigInt` arithmetic and per-unit quantities.
 
 Remaining / pending confirmation or rollout:
 
-- **Deployment & migration:** `GET /reports/daily` is implemented locally (with a client-side `404` fallback) and has not yet been deployed to Vercel; ensure `npm run db:init` and backend redeployment are run against any existing live Atlas database that predates area or crate validator upgrades.
-- **Phase 2 returns:** Damaged bread returns from retailers and handover credits back to suppliers remain planned.
-- **Crate support in sales:** Crate entry currently applies to purchases only; driver dispatches and sales remain unchanged until requested.
+- **Deployment & migration:** Run `cd backend && npm run db:init` and redeploy the backend before using `damageHandovers`, driver crate/Phase 2 fields, `auditLogs` `"damageHandover"` entries, or purchase filters/edits/cancellations on the live Atlas database.
 - **Currency policy:** Multi-currency or product currency-change rules remain unimplemented (`INR` only).
 - **Security & authorization:** Authentication, authorization, and production access controls must be implemented before exposing the API for real business use.
-- **Historical analytics & remaining PDFs:** Date-range reports, product-wise trends, payment receipt PDFs, driver statement PDFs, and daily/combined report PDFs remain planned.

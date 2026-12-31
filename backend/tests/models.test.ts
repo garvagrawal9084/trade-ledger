@@ -5,6 +5,8 @@ import { createCollectionValidator } from "../src/models/collection-validator.ts
 import {
   Area,
   AreaProduct,
+  AuditLog,
+  DamageHandover,
   databaseModels,
   DriverSale,
   Payment,
@@ -224,18 +226,20 @@ test("area product prices validate minor units and dispatches allow nullable are
 test("database schemas and unique transaction indexes are defined", () => {
   assert.deepEqual(
     databaseModels.map((model) => model.collection.name).sort(),
-    ["areaProducts", "areas", "auditLogs", "counters", "driverSales", "drivers", "payments", "products", "purchaseCredits", "purchases", "supplierCreditBalances", "supplierProducts", "suppliers"],
+    ["areaProducts", "areas", "auditLogs", "counters", "damageHandovers", "driverSales", "drivers", "payments", "products", "purchaseCredits", "purchases", "supplierCreditBalances", "supplierProducts", "suppliers"],
   );
 
   for (const [model, reference] of [
     [Purchase, "invoiceNumber"],
     [Payment, "receiptNumber"],
     [DriverSale, "dispatchNumber"],
+    [DamageHandover, "handoverNumber"],
   ] as const) {
     const indexes = model.schema.indexes();
     assert.ok(indexes.some(([keys, options]) => keys[reference] === 1 && options.unique));
     assert.ok(indexes.some(([keys, options]) => keys.idempotencyKey === 1 && options.unique));
   }
+  assert.ok(Purchase.schema.indexes().some(([keys]) => keys.status === 1 && keys.businessDate === -1));
 
   const validator = createCollectionValidator(Purchase.schema).$jsonSchema;
   const fields = validator.properties?.items?.items?.properties;
@@ -290,4 +294,104 @@ test("crate products and crate purchase lines enforce consistent piece totals", 
       name: "ValidationError",
     });
   }
+});
+
+test("driver dispatches support crate snapshots and Phase 2 damaged returns", async () => {
+  const crateDispatchLine = {
+    productId,
+    productName: "White Bread",
+    unit: "crate",
+    piecesPerCrate: 12,
+    crateCount: 2,
+    loosePieces: 4,
+    saleUnitPriceMinor: 2000,
+    dispatchedQuantity: "28",
+    grossAmountMinor: 56000,
+  };
+  await new DriverSale({
+    ...dispatchDefaults,
+    status: "dispatched",
+    items: [crateDispatchLine],
+    grossTotalMinor: 56000,
+  }).validate();
+
+  await assert.rejects(
+    new DriverSale({
+      ...dispatchDefaults,
+      status: "dispatched",
+      items: [{ ...crateDispatchLine, dispatchedQuantity: "27" }],
+      grossTotalMinor: 54000,
+    }).validate(),
+    { name: "ValidationError" },
+  );
+
+  const settledPhase2 = {
+    ...dispatchDefaults,
+    status: "finalized",
+    items: [{
+      ...crateDispatchLine,
+      returnedQuantity: "3",
+      damagedQuantity: "2",
+      soldQuantity: "23",
+      returnAmountMinor: 6000,
+      damageReturnAmountMinor: 4000,
+      netSalesAmountMinor: 46000,
+    }],
+    grossTotalMinor: 56000,
+    returnTotalMinor: 6000,
+    damageReturnTotalMinor: 4000,
+    netSalesTotalMinor: 46000,
+  };
+  await new DriverSale(settledPhase2).validate();
+
+  await assert.rejects(
+    new DriverSale({
+      ...settledPhase2,
+      items: [{ ...settledPhase2.items[0], soldQuantity: "24" }],
+    }).validate(),
+    { name: "ValidationError" },
+  );
+  await assert.rejects(
+    new DriverSale({ ...settledPhase2, damageReturnTotalMinor: 3999 }).validate(),
+    { name: "ValidationError" },
+  );
+
+  const supplierId = new Types.ObjectId();
+  const saleId = new Types.ObjectId();
+  const handover = new DamageHandover({
+    businessDate: "2026-12-31",
+    handoverNumber: "HND-000001",
+    idempotencyKey: "handover-test-key",
+    supplierId,
+    supplierName: "Bakery Co",
+    items: [{
+      driverSaleId: saleId,
+      dispatchNumber: "DSP-000001",
+      dispatchBusinessDate: "2026-12-30",
+      driverId,
+      driverName: "Ramesh",
+      productId,
+      productName: "White Bread",
+      unit: "crate",
+      piecesPerCrate: 12,
+      quantity: "2",
+      creditMinor: 3200,
+    }],
+    totalCreditMinor: 3200,
+    creditBalanceAfterMinor: 3200,
+  });
+  await handover.validate();
+
+  await assert.rejects(
+    new DamageHandover({ ...handover.toObject(), _id: undefined, totalCreditMinor: 3100 }).validate(),
+    { name: "ValidationError" },
+  );
+  await new AuditLog({
+    entityType: "damageHandover",
+    entityId: handover._id,
+    action: "cancelled",
+    reason: "Wrong supplier",
+    previousVersion: 0,
+    previousSnapshot: handover.toObject(),
+  }).validate();
 });

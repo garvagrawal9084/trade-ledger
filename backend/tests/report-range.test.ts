@@ -25,10 +25,10 @@ const records: ReportRecords = {
 };
 const settled: ReportRecords["sales"][number] = { id: "sale", dispatchNumber: "DSP-1", businessDate: day, driverId: "driver", driverName: "Driver", areaId: null, areaName: null,
   currency: "INR", status: "finalized", itemCount: 1, grossTotalMinor: 1000, returnTotalMinor: 200, damageReturnTotalMinor: 100, netSalesTotalMinor: 700,
-  version: 0, createdAt: `${day}T00:00:00Z`, updatedAt: `${day}T00:00:00Z`, items: [{ productId: "product", productName: "Bread", unit: "piece", piecesPerCrate: null, crateCount: null, loosePieces: null, saleUnitPriceMinor: 100,
+  version: 0, createdAt: `${day}T00:00:00Z`, updatedAt: `${day}T00:00:00Z`, items: [{ productId: "product", productName: "Bread", unit: "crate", piecesPerCrate: 10, crateCount: 1, loosePieces: 0, saleUnitPriceMinor: 100,
     dispatchedQuantity: "10", returnedQuantity: "2", damagedQuantity: "1", soldQuantity: "7", grossAmountMinor: 1000, returnAmountMinor: 200, damageReturnAmountMinor: 100, netSalesAmountMinor: 700, handedOverQuantity: "0", remainingDamageQuantity: "1" }] };
 records.sales.push(settled, { ...settled, id: "pending", businessDate: nextDay, status: "dispatched", grossTotalMinor: 500, returnTotalMinor: null, damageReturnTotalMinor: null, netSalesTotalMinor: null,
-  items: [{ ...settled.items[0], unit: "crate", dispatchedQuantity: "5", returnedQuantity: null, damagedQuantity: null, soldQuantity: null, grossAmountMinor: 500, returnAmountMinor: null, damageReturnAmountMinor: null, netSalesAmountMinor: null, remainingDamageQuantity: null }] },
+  items: [{ ...settled.items[0], unit: "crate", piecesPerCrate: null, crateCount: null, loosePieces: null, dispatchedQuantity: "5", returnedQuantity: null, damagedQuantity: null, soldQuantity: null, grossAmountMinor: 500, returnAmountMinor: null, damageReturnAmountMinor: null, netSalesAmountMinor: null, remainingDamageQuantity: null }] },
   { ...settled, id: "cancelled", status: "cancelled" });
 
 test("validates inclusive dates across year boundaries and rejects excessive or invalid ranges", () => {
@@ -53,6 +53,7 @@ test("historical totals reconcile to saved records and exclude pending and cance
   assert.equal(report.purchaseProducts[0].damageCreditMinor, 50);
   assert.equal(report.suppliers[0].outstandingMinor, 500);
   assert.equal(report.salesProducts.length, 2);
+  assert.equal(report.salesProducts[0].unit, "piece");
   assert.equal(report.salesProducts[0].returnRatePercent, 30);
   assert.equal(report.salesProducts[0].damaged, "1");
   assert.equal(report.salesProducts[0].damageReturnMinor, 100);

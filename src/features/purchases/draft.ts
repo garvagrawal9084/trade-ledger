@@ -194,7 +194,13 @@ export function previewPurchaseLine(line: PurchaseLineDraft) {
   }
 }
 
-export function supplierPurchaseTotals(draft: SupplierPurchaseDraft, availableCredit: number) {
+export type PreviousCreditContext = { earnedMinor: number; appliedMinor: number; paidMinor: number };
+
+export function supplierPurchaseTotals(
+  draft: SupplierPurchaseDraft,
+  availableCredit: number,
+  previous?: PreviousCreditContext,
+) {
   const items = draft.lines.map(line => {
     const resolved = resolvePurchaseLineQuantity(line);
     const damagedQuantity = parseQuantity(line.damagedQuantity);
@@ -219,14 +225,39 @@ export function supplierPurchaseTotals(draft: SupplierPurchaseDraft, availableCr
   const net = sumMinorAmounts(items.map(item => item.totalAmountMinor));
   const earned = sumMinorAmounts(items.map(item => item.damageCreditMinor));
   const applied = parseMoneyMinor(draft.creditApplied);
-  if (applied === null || applied > availableCredit || applied > net) throw new Error("Credit applied cannot exceed the available balance or invoice amount.");
-  return { items, gross, discount, net, earned, applied, payable: net - applied, balanceAfter: sumMinorAmounts([availableCredit - applied, earned]) };
+  if (applied === null || applied > net) {
+    throw new Error("Credit applied cannot exceed the invoice amount.");
+  }
+
+  const payable = net - applied;
+  if (previous) {
+    if (payable < previous.paidMinor) {
+      throw new Error(`Payable amount cannot be less than already-paid amount (₹${(previous.paidMinor / 100).toFixed(2)}).`);
+    }
+    const nextBalanceBigInt =
+      BigInt(availableCredit) - BigInt(previous.earnedMinor) + BigInt(previous.appliedMinor) + BigInt(earned) - BigInt(applied);
+    if (nextBalanceBigInt < 0n) {
+      throw new Error("Damage credit earned on this invoice has already been applied elsewhere.");
+    }
+    const availablePriorBigInt = BigInt(availableCredit) + BigInt(previous.appliedMinor) - BigInt(previous.earnedMinor);
+    if (applied > previous.appliedMinor && BigInt(applied) > availablePriorBigInt) {
+      throw new Error("Credit applied cannot exceed the available prior credit balance.");
+    }
+    return { items, gross, discount, net, earned, applied, payable, balanceAfter: Number(nextBalanceBigInt) };
+  }
+
+  if (applied > availableCredit) throw new Error("Credit applied cannot exceed the available balance or invoice amount.");
+  return { items, gross, discount, net, earned, applied, payable, balanceAfter: sumMinorAmounts([availableCredit - applied, earned]) };
 }
 
-export function purchaseTotals(draft: PurchaseDraft, availableCredits: Record<string, number>) {
+export function purchaseTotals(
+  draft: PurchaseDraft,
+  availableCredits: Record<string, number>,
+  previousCredits?: Record<string, PreviousCreditContext>,
+) {
   const suppliers = draft.suppliers.map(group => {
     try {
-      return { supplierId: group.supplier.id, ...supplierPurchaseTotals(group, availableCredits[group.supplier.id]) };
+      return { supplierId: group.supplier.id, ...supplierPurchaseTotals(group, availableCredits[group.supplier.id], previousCredits?.[group.supplier.id]) };
     } catch (error) {
       throw new Error(`${group.supplier.name}: ${error instanceof Error ? error.message : "Invalid purchase totals."}`);
     }

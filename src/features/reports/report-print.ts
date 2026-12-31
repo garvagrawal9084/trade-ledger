@@ -7,6 +7,7 @@ export function buildReportHtml(title: string, date: string, settings: PrintSett
     title,
     date,
     currency: "INR",
+    orientation: "landscape",
     notes: ["Outstanding balances reflect recorded allocations at the time of reporting. Return rates use finalized dispatches and compatible units."],
     tables,
   }, settings);

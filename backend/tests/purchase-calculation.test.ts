@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { calculatePurchaseLine } from "../src/utils/purchase-calculation.ts";
-import { parsePurchaseInput } from "../src/services/purchase-service.ts";
+import {
+  buildPurchaseListFilter,
+  parsePurchaseCancelInput,
+  parsePurchaseEditInput,
+  parsePurchaseInput,
+  parsePurchaseListOptions,
+} from "../src/services/purchase-service.ts";
 
 test("LESS uses full delivered quantity and rounds to nearest paise", () => {
   assert.deepEqual(calculatePurchaseLine("10", 10000, { type: "percentage", percentage: "10" }), { grossAmountMinor: 100000, discountAmountMinor: 10000, totalAmountMinor: 90000 });
@@ -67,4 +73,74 @@ test("purchase input supports crate count plus optional loose pieces", () => {
   ]) {
     assert.throws(() => parsePurchaseInput(wrap(invalid)), { name: "ApiError" });
   }
+});
+
+test("purchase history filters validate date ranges, IDs, status, invoice search and combine clauses safely", () => {
+  const supplierId = "000000000000000000000002";
+  const productId = "000000000000000000000001";
+
+  const options = parsePurchaseListOptions({
+    page: "2",
+    limit: "10",
+    status: "finalized",
+    startDate: "2026-12-01",
+    endDate: "2026-12-31",
+    supplierId,
+    productId,
+    invoiceNumber: "  PUR-001  ",
+  });
+  assert.deepEqual(options, {
+    page: 2,
+    limit: 10,
+    status: "finalized",
+    businessDate: undefined,
+    startDate: "2026-12-01",
+    endDate: "2026-12-31",
+    supplierId,
+    productId,
+    invoiceNumber: "PUR-001",
+  });
+
+  const filter = buildPurchaseListFilter(options) as { $and?: unknown[] };
+  assert.ok(Array.isArray(filter.$and));
+  assert.equal(filter.$and!.length, 5);
+
+  assert.throws(() => parsePurchaseListOptions({ businessDate: "2026-12-01", startDate: "2026-12-01" }));
+  assert.throws(() => parsePurchaseListOptions({ startDate: "2026-12-31", endDate: "2026-12-01" }));
+  assert.throws(() => parsePurchaseListOptions({ status: "recorded" }));
+  assert.throws(() => parsePurchaseListOptions({ supplierId: "not-an-id" }));
+  assert.throws(() => parsePurchaseListOptions({ unknown: "1" }));
+});
+
+test("purchase edit and cancel validators enforce version, reason and line rules", () => {
+  const edit = parsePurchaseEditInput({
+    version: 0,
+    businessDate: "2026-12-30",
+    supplierInvoiceNumber: "  SUP-12  ",
+    reason: "  Updated crate count  ",
+    suppliers: [{
+      supplierId: "000000000000000000000002",
+      creditAppliedMinor: 0,
+      items: [{
+        productId: "000000000000000000000001",
+        crateCount: 3,
+        loosePieces: 2,
+        damagedQuantity: "1",
+        unitPriceMinor: 2000,
+        less: { type: "none" },
+        damageCreditMinor: 0,
+      }],
+    }],
+  });
+  assert.equal(edit.version, 0);
+  assert.equal(edit.reason, "Updated crate count");
+  assert.equal(edit.supplierInvoiceNumber, "SUP-12");
+  assert.equal(edit.suppliers[0].items[0].crateCount, 3);
+
+  assert.throws(() => parsePurchaseEditInput({ version: -1, businessDate: "2026-12-30", suppliers: [] }));
+  assert.deepEqual(parsePurchaseCancelInput({ reason: "  Duplicate entry  ", version: 2 }), {
+    reason: "Duplicate entry",
+    version: 2,
+  });
+  assert.throws(() => parsePurchaseCancelInput({ reason: "   " }));
 });

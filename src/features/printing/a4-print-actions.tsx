@@ -4,18 +4,21 @@ import { ActionButton } from "@/components/ui/action-button";
 import { errorMessage } from "@/services/api";
 import { getPaperSize } from "./paper-sizes";
 import { downloadInvoicePdf, printInvoiceDocument } from "./print-actions";
+import type { A4Document } from "./a4-document-html";
 
 type Props = {
   buildHtml: () => string;
   fileName: string;
   disabled?: boolean;
+  orientation?: A4Document["orientation"];
 };
 
 const paper = getPaperSize("a4");
+const landscapePaper = { ...paper, widthMm: 297, heightMm: 210 };
 // A4 has a fixed height, so roll-height estimation is unnecessary.
 const hints = { itemCount: 0, supplierCount: 0, paymentCount: 0, hasBusinessContact: false };
 
-export function A4PrintActions({ buildHtml, fileName, disabled }: Props) {
+export function A4PrintActions({ buildHtml, fileName, disabled, orientation }: Props) {
   const lock = useRef(false);
   const [busy, setBusy] = useState<"print" | "pdf" | null>(null);
   const [notice, setNotice] = useState<{ fileName: string; error: boolean; message: string } | null>(null);
@@ -28,11 +31,12 @@ export function A4PrintActions({ buildHtml, fileName, disabled }: Props) {
     const inform = (message: string, error = false) => setNotice({ fileName, message, error });
     try {
       const html = buildHtml();
+      const preset = orientation === "landscape" ? landscapePaper : paper;
       if (action === "print") {
-        const result = await printInvoiceDocument(html, paper, hints);
+        const result = await printInvoiceDocument(html, preset, hints);
         inform(result.status === "cancelled" ? "Printing cancelled." : "Opened system printing.");
       } else {
-        const result = await downloadInvoicePdf(html, paper, hints, fileName);
+        const result = await downloadInvoicePdf(html, preset, hints, fileName);
         if (result.status === "print-dialog") inform("Choose Save as PDF in the print dialog.");
         else if (result.status === "saved") inform(`PDF created at ${result.uri}. Sharing is unavailable on this device.`);
         else inform("PDF ready to save or share.");

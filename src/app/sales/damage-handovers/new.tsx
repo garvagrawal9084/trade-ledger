@@ -61,10 +61,10 @@ export default function NewDamageHandoverScreen() {
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoadError(null);
     listPendingDamage(1, { limit: 100 }, controller.signal)
       .then(result => {
         if (controller.signal.aborted) return;
+        setLoadError(null);
         setPending(result.data);
         setDrafts(previous => {
           const next = { ...previous };
@@ -263,7 +263,7 @@ export default function NewDamageHandoverScreen() {
               title="Unable to load pending damaged returns"
               message={loadError}
               actionLabel="Try again"
-              onAction={() => setReload(value => value + 1)}
+              onAction={() => { setLoadError(null); setReload(value => value + 1); }}
             />
           ) : !pending ? (
             <StatePanel kind="loading" title="Loading pending damaged returns…" />

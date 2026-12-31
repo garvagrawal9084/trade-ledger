@@ -3,7 +3,6 @@ import { formatBusinessDate } from "../purchases/business-date.ts";
 import type { DriverSaleDetail } from "../sales/driver-sale-api";
 import { formatMoney } from "../../utils/money.ts";
 import { formatCrateBreakdown } from "../../utils/quantity.ts";
-import { formatCrateBreakdown, formatDamageUnitLabel } from "../../utils/quantity.ts";
 import type { A4Document } from "./a4-document-html";
 
 export function paymentReceiptDocument(receipt: PaymentDetail): A4Document {
@@ -64,6 +63,7 @@ export function driverSaleDocument(sale: DriverSaleDetail): A4Document {
 
   return {
     title: cancelled ? "Cancelled driver transaction" : pending ? "Driver dispatch" : "Finalized sales statement",
+    orientation: "landscape",
     reference: sale.dispatchNumber,
     date: formatBusinessDate(sale.businessDate),
     currency: sale.currency,

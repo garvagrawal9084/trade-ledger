@@ -45,6 +45,7 @@ export function DailyReportScreen({ mode }: { mode: ReportMode }) {
       <A4PrintActions
         disabled={loading || !!error}
         fileName={`TradeLedger-${mode}-${date}.pdf`}
+        orientation="landscape"
         buildHtml={() => buildReportHtml(
           reportTitles[mode],
           formatBusinessDate(date),

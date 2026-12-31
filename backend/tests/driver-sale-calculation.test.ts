@@ -39,9 +39,11 @@ test("decimal arithmetic and rounding compute exact driver dispatch and settled 
   assert.deepEqual(calculateSettledLine("50", "8", 2000), {
     dispatchedQuantity: "50",
     returnedQuantity: "8",
+    damagedQuantity: "0",
     soldQuantity: "42",
     grossAmountMinor: 100000,
     returnAmountMinor: 16000,
+    damageReturnAmountMinor: 0,
     netSalesAmountMinor: 84000,
   });
 
@@ -49,9 +51,11 @@ test("decimal arithmetic and rounding compute exact driver dispatch and settled 
   assert.deepEqual(calculateSettledLine("1.4", "0.7", 1), {
     dispatchedQuantity: "1.4",
     returnedQuantity: "0.7",
+    damagedQuantity: "0",
     soldQuantity: "0.7",
     grossAmountMinor: 1,
     returnAmountMinor: 1,
+    damageReturnAmountMinor: 0,
     netSalesAmountMinor: 0,
   });
 
@@ -59,9 +63,11 @@ test("decimal arithmetic and rounding compute exact driver dispatch and settled 
   assert.deepEqual(calculateSettledLine("12", "12", 2500), {
     dispatchedQuantity: "12",
     returnedQuantity: "12",
+    damagedQuantity: "0",
     soldQuantity: "0",
     grossAmountMinor: 30000,
     returnAmountMinor: 30000,
+    damageReturnAmountMinor: 0,
     netSalesAmountMinor: 0,
   });
 });
@@ -190,4 +196,88 @@ test("settle, edit, cancel and list option validators reject invalid inputs", ()
   });
   assert.throws(() => parseDriverSaleListOptions({ status: "draft" }));
   assert.throws(() => parseDriverSaleListOptions({ limit: "101" }));
+});
+
+test("driver dispatches validate crate counts and Phase 2 good plus damaged returns", () => {
+  assert.deepEqual(calculateSettledLine("50", "6", 2000, "2"), {
+    dispatchedQuantity: "50",
+    returnedQuantity: "6",
+    damagedQuantity: "2",
+    soldQuantity: "42",
+    grossAmountMinor: 100000,
+    returnAmountMinor: 12000,
+    damageReturnAmountMinor: 4000,
+    netSalesAmountMinor: 84000,
+  });
+  assert.deepEqual(calculateSettledLine("1.4", "0.7", 1, "0.7"), {
+    dispatchedQuantity: "1.4",
+    returnedQuantity: "0.7",
+    damagedQuantity: "0.7",
+    soldQuantity: "0",
+    grossAmountMinor: 1,
+    returnAmountMinor: 1,
+    damageReturnAmountMinor: 0,
+    netSalesAmountMinor: 0,
+  });
+  assert.throws(() => calculateSettledLine("10", "6", 2000, "5"));
+
+  const crateDispatch = parseDriverSaleCreateInput({
+    businessDate: "2026-12-31",
+    driverId,
+    areaId,
+    idempotencyKey: "crate-dsp-1",
+    items: [{ productId: productA, crateCount: 2, loosePieces: 4, saleUnitPriceMinor: 2000 }],
+  });
+  assert.equal(crateDispatch.items[0].crateCount, 2);
+  assert.equal(crateDispatch.items[0].loosePieces, 4);
+  assert.equal(crateDispatch.items[0].dispatchedQuantity, null);
+
+  assert.equal(
+    dispatchMatchesCreateInput(
+      {
+        businessDate: "2026-12-31",
+        driverId,
+        areaId,
+        items: [{ productId: productA, dispatchedQuantity: "28", crateCount: 2, loosePieces: 4, saleUnitPriceMinor: 2000 }],
+      },
+      crateDispatch,
+    ),
+    true,
+  );
+  assert.equal(
+    dispatchMatchesCreateInput(
+      {
+        businessDate: "2026-12-31",
+        driverId,
+        areaId,
+        items: [{ productId: productA, dispatchedQuantity: "28", crateCount: 2, loosePieces: 3, saleUnitPriceMinor: 2000 }],
+      },
+      crateDispatch,
+    ),
+    false,
+  );
+
+  const settleWithDamage = parseDriverSaleSettleInput({
+    version: 0,
+    items: [{ productId: productA, returnedQuantity: "3", damagedQuantity: "2" }],
+  });
+  assert.equal(settleWithDamage.items[0].damagedQuantity, "2");
+  assert.equal(
+    parseDriverSaleSettleInput({ version: 0, items: [{ productId: productA, returnedQuantity: "3" }] }).items[0].damagedQuantity,
+    "0",
+  );
+  assert.throws(() =>
+    parseDriverSaleEditInput({
+      version: 1,
+      businessDate: "2026-12-31",
+      items: [{ productId: productA, dispatchedQuantity: "10", returnedQuantity: "6", damagedQuantity: "5", saleUnitPriceMinor: 2000 }],
+    }),
+  );
+  assert.throws(() =>
+    parseDriverSaleEditInput({
+      version: 1,
+      businessDate: "2026-12-31",
+      items: [{ productId: productA, dispatchedQuantity: "10", damagedQuantity: "2", saleUnitPriceMinor: 2000 }],
+    }),
+  );
 });

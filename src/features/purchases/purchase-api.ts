@@ -1,5 +1,6 @@
 import { apiRequest, ApiError, readObject } from "@/services/api";
 import type { Discount } from "@/features/products/api";
+import { moneyInput } from "@/utils/money";
 import type { PurchaseDraft, purchaseTotals } from "./draft";
 
 function readMinor(value: unknown) {
@@ -18,6 +19,22 @@ export function getCreditBalance(supplierId: string, signal?: AbortSignal) {
   return apiRequest(`/purchases/credit-balance/${encodeURIComponent(supplierId)}`, payload => readMinor(readObject(readObject(payload).data).balanceMinor), { signal });
 }
 
+function serializeSuppliersBody(draft: PurchaseDraft, totals: ReturnType<typeof purchaseTotals>) {
+  return draft.suppliers.map((group, index) => ({
+    supplierId: group.supplier.id,
+    creditAppliedMinor: totals.suppliers[index].applied,
+    items: totals.suppliers[index].items.map(({ productId, quantity, crateCount, loosePieces, damagedQuantity, unitPriceMinor, less, damageCreditMinor }) => ({
+      productId,
+      quantity,
+      ...(crateCount !== null ? { crateCount, loosePieces: loosePieces ?? 0 } : {}),
+      damagedQuantity,
+      unitPriceMinor,
+      less,
+      damageCreditMinor,
+    })),
+  }));
+}
+
 export function createPurchase(draft: PurchaseDraft, totals: ReturnType<typeof purchaseTotals>, idempotencyKey: string) {
   return apiRequest("/purchases", payload => {
     const data = readObject(readObject(payload).data);
@@ -30,20 +47,47 @@ export function createPurchase(draft: PurchaseDraft, totals: ReturnType<typeof p
   }, { method: "POST", body: {
     businessDate: draft.businessDate, idempotencyKey,
     ...(draft.invoiceNumber.trim() ? { supplierInvoiceNumber: draft.invoiceNumber.trim() } : {}),
-    suppliers: draft.suppliers.map((group, index) => ({ supplierId: group.supplier.id,
-      creditAppliedMinor: totals.suppliers[index].applied,
-      items: totals.suppliers[index].items.map(({ productId, quantity, crateCount, loosePieces, damagedQuantity, unitPriceMinor, less, damageCreditMinor }) => ({
-        productId,
-        quantity,
-        ...(crateCount !== null ? { crateCount, loosePieces: loosePieces ?? 0 } : {}),
-        damagedQuantity,
-        unitPriceMinor,
-        less,
-        damageCreditMinor,
-      })),
-    })),
+    suppliers: serializeSuppliersBody(draft, totals),
   } });
 }
+
+export function editPurchase(
+  id: string,
+  version: number,
+  draft: PurchaseDraft,
+  totals: ReturnType<typeof purchaseTotals>,
+  reason: string,
+): Promise<PurchaseDetail> {
+  return apiRequest(`/purchases/${encodeURIComponent(id)}`, payload => readPurchaseDetail(readObject(payload).data), {
+    method: "PATCH",
+    body: {
+      version,
+      businessDate: draft.businessDate,
+      ...(draft.invoiceNumber.trim() ? { supplierInvoiceNumber: draft.invoiceNumber.trim() } : {}),
+      reason: reason.trim(),
+      suppliers: serializeSuppliersBody(draft, totals),
+    },
+  });
+}
+
+export function cancelPurchase(id: string, reason: string, version?: number): Promise<PurchaseDetail> {
+  return apiRequest(`/purchases/${encodeURIComponent(id)}/cancel`, payload => readPurchaseDetail(readObject(payload).data), {
+    method: "POST",
+    body: { reason, ...(version === undefined ? {} : { version }) },
+  });
+}
+
+export type PurchaseStatus = "draft" | "finalized" | "cancelled";
+
+export type PurchaseListFilters = {
+  status?: "all" | PurchaseStatus;
+  businessDate?: string;
+  startDate?: string;
+  endDate?: string;
+  supplierId?: string;
+  productId?: string;
+  invoiceNumber?: string;
+};
 
 export type PurchaseSummary = {
   id: string;
@@ -58,6 +102,7 @@ export type PurchaseSummary = {
   paidMinor: number;
   outstandingMinor: number | null;
 };
+
 function readSummary(value: unknown): PurchaseSummary {
   const row = readObject(value);
   const { id, invoiceNumber, businessDate, supplierName, status } = row;
@@ -71,12 +116,32 @@ function readSummary(value: unknown): PurchaseSummary {
   return { id, invoiceNumber, supplierInvoiceNumber, businessDate, supplierName, supplierCount, status, netTotalMinor: row.netTotalMinor === null ? null : readMinor(row.netTotalMinor), payableMinor, paidMinor, outstandingMinor };
 }
 
-export function listPurchases(page: number, signal?: AbortSignal) {
-  return apiRequest(`/purchases?page=${page}&limit=20`, payload => {
+export function listPurchases(
+  page: number,
+  filtersOrSignal?: PurchaseListFilters | AbortSignal,
+  maybeSignal?: AbortSignal,
+) {
+  const isSignal = filtersOrSignal instanceof AbortSignal;
+  const filters: PurchaseListFilters = isSignal || !filtersOrSignal ? {} : filtersOrSignal;
+  const signal = isSignal ? filtersOrSignal : maybeSignal;
+  const params = new URLSearchParams({ page: String(page), limit: "20" });
+  if (filters.status && filters.status !== "all") params.set("status", filters.status);
+  if (filters.businessDate) params.set("businessDate", filters.businessDate);
+  if (filters.startDate) params.set("startDate", filters.startDate);
+  if (filters.endDate) params.set("endDate", filters.endDate);
+  if (filters.supplierId) params.set("supplierId", filters.supplierId);
+  if (filters.productId) params.set("productId", filters.productId);
+  if (filters.invoiceNumber?.trim()) params.set("invoiceNumber", filters.invoiceNumber.trim());
+
+  return apiRequest(`/purchases?${params.toString()}`, payload => {
     const result = readObject(payload);
     const pagination = readObject(result.pagination);
     if (!Array.isArray(result.data) || typeof pagination.totalPages !== "number") throw new ApiError("Invalid purchase list.", "INVALID_RESPONSE");
-    return { data: result.data.map(readSummary), totalPages: pagination.totalPages };
+    return {
+      data: result.data.map(readSummary),
+      totalPages: pagination.totalPages,
+      total: typeof pagination.total === "number" ? pagination.total : result.data.length,
+    };
   }, { signal });
 }
 
@@ -196,6 +261,14 @@ export type PurchasePaymentRef = {
   allocatedMinor: number;
 };
 
+export type PurchaseAuditEntry = {
+  id: string;
+  action: "corrected" | "cancelled";
+  reason: string;
+  previousVersion: number;
+  createdAt: string;
+};
+
 function readPurchasePayments(value: unknown): PurchasePaymentRef[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new ApiError("Invalid purchase payments.", "INVALID_RESPONSE");
@@ -216,8 +289,33 @@ function readPurchasePayments(value: unknown): PurchasePaymentRef[] {
   });
 }
 
+function readAuditEntries(value: unknown): PurchaseAuditEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(raw => {
+    const entry = readObject(raw);
+    if (
+      typeof entry.id !== "string" ||
+      (entry.action !== "corrected" && entry.action !== "cancelled") ||
+      typeof entry.reason !== "string" ||
+      typeof entry.previousVersion !== "number" ||
+      !Number.isSafeInteger(entry.previousVersion) ||
+      typeof entry.createdAt !== "string"
+    ) {
+      throw new ApiError("Invalid purchase history entry returned.", "INVALID_RESPONSE");
+    }
+    return {
+      id: entry.id,
+      action: entry.action,
+      reason: entry.reason,
+      previousVersion: entry.previousVersion,
+      createdAt: entry.createdAt,
+    };
+  });
+}
+
 export type PurchaseDetail = PurchaseSummary & {
   currency: string;
+  version: number;
   grossTotalMinor: number | null;
   damageTotalMinor: number | null;
   discountTotalMinor: number | null;
@@ -225,12 +323,14 @@ export type PurchaseDetail = PurchaseSummary & {
   creditAppliedMinor: number;
   suppliers: PurchaseSupplierDetail[];
   payments: PurchasePaymentRef[];
+  auditLogs: PurchaseAuditEntry[];
 };
 
 export function readPurchaseDetail(value: unknown): PurchaseDetail {
   const row = readObject(value);
   const summary = readSummary(row);
   const currency = typeof row.currency === "string" && /^[A-Z]{3}$/.test(row.currency) ? row.currency : "INR";
+  const version = typeof row.version === "number" && Number.isSafeInteger(row.version) && row.version >= 0 ? row.version : 0;
   const creditEarnedMinor = readMinor(row.creditEarnedMinor);
   const creditAppliedMinor = readMinor(row.creditAppliedMinor);
   const suppliers = Array.isArray(row.suppliers) ? row.suppliers.map(readSupplierGroup) : [{
@@ -243,6 +343,7 @@ export function readPurchaseDetail(value: unknown): PurchaseDetail {
   return {
     ...summary,
     currency,
+    version,
     grossTotalMinor: readOptionalMinor(row.grossTotalMinor),
     damageTotalMinor: readOptionalMinor(row.damageTotalMinor),
     discountTotalMinor: readOptionalMinor(row.discountTotalMinor),
@@ -250,6 +351,40 @@ export function readPurchaseDetail(value: unknown): PurchaseDetail {
     creditAppliedMinor,
     suppliers,
     payments: readPurchasePayments(row.payments),
+    auditLogs: readAuditEntries(row.auditLogs),
+  };
+}
+
+export function createEditDraftFromPurchase(detail: PurchaseDetail): PurchaseDraft {
+  return {
+    businessDate: detail.businessDate,
+    invoiceNumber: detail.supplierInvoiceNumber ?? "",
+    suppliers: detail.suppliers
+      .filter(supplier => supplier.supplierId !== null)
+      .map(supplier => ({
+        supplier: { id: supplier.supplierId!, name: supplier.supplierName },
+        creditApplied: moneyInput(supplier.creditAppliedMinor),
+        lines: supplier.items.map(item => ({
+          supplierPriceId: `${supplier.supplierId}:${item.productId}`,
+          productId: item.productId,
+          productName: item.productName,
+          unit: item.unit,
+          piecesPerCrate: item.piecesPerCrate ?? null,
+          crateCount: item.crateCount !== null && item.crateCount !== undefined ? String(item.crateCount) : "",
+          loosePieces: item.loosePieces !== null && item.loosePieces !== undefined ? String(item.loosePieces) : "0",
+          unitPrice: moneyInput(item.unitPriceMinor),
+          quantity: item.quantity,
+          damagedQuantity: item.damagedQuantity,
+          discountMode: item.less?.type ?? "none",
+          discountValue:
+            item.less?.type === "percentage"
+              ? item.less.percentage
+              : item.less?.type === "perUnit" || item.less?.type === "fixedLine"
+                ? moneyInput(item.less.amountMinor)
+                : "",
+          damageCredit: moneyInput(item.damageCreditMinor),
+        })),
+      })),
   };
 }
 

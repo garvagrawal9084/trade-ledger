@@ -50,7 +50,9 @@ export function TransactionPrintScreen({ id, kind }: { id: string; kind: "paymen
       >
         {error ? <StatePanel kind="error" title="Unable to refresh document" message={error} actionLabel="Retry" onAction={refresh} /> : null}
         <View className="gap-2 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark">
-          <Text className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark">A4 document preview</Text>
+          <Text className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark">
+            A4 {document.orientation === "landscape" ? "landscape " : ""}document preview
+          </Text>
           <Text className="text-heading font-bold text-ink dark:text-ink-dark">{settings.businessName}</Text>
           {settings.address ? <Text className="text-meta text-muted dark:text-muted-dark">{settings.address}</Text> : null}
           {settings.phone ? <Text className="text-meta text-muted dark:text-muted-dark">{settings.phone}</Text> : null}
@@ -72,6 +74,7 @@ export function TransactionPrintScreen({ id, kind }: { id: string; kind: "paymen
           buildHtml={() => buildA4DocumentHtml(document, settings)}
           fileName={formatPrintFilename(document.reference ?? id, "a4")}
           disabled={loading || !!error}
+          orientation={document.orientation}
         />
       </BottomActionBar>
     </View>

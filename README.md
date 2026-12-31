@@ -72,11 +72,11 @@ Products and drivers are created once and reused across daily transactions. Hist
 ### Printing & Export
 
 - Purchase invoices with preview, native printing, PDF sharing, paper presets (`58 mm`, `80 mm`, `A5`, `A4`), and locally saved business header settings (implemented).
-- Payment receipts (A4 preview, print and PDF).
-- Individual driver dispatches and finalized sales statements (A4 preview, print and PDF).
-- Daily purchase reports (A4 print/PDF).
-- Daily sales reports (A4 print/PDF).
-- Combined business summaries (A4 print/PDF).
+- Payment receipts (A4 portrait preview, print and PDF).
+- Individual driver dispatches and finalized sales statements (A4 landscape preview, print and PDF).
+- Daily purchase reports (A4 landscape print/PDF).
+- Daily sales reports (A4 landscape print/PDF).
+- Combined business summaries (A4 landscape print/PDF).
 - Direct Bluetooth/USB ESC-POS communication is unsupported. Use a compatible system print service or share the PDF to a printer app.
 
 ## Technology Stack

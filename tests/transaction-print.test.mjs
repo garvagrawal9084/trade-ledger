@@ -76,15 +76,16 @@ test("finalized driver statement uses stored historical values and revision", ()
   const document = driverSaleDocument(sale);
   assert.equal(document.title, "Finalized sales statement");
   assert.deepEqual(document.tables[0].rows[0].cells, [
-    "Bread <large>", "packet", "₹20.00", "50", "8", "42", "₹1,000.00", "₹160.00", "₹840.00",
+    "Bread <large>", "packet", "₹20.00", "50", "8", "0", "42", "₹1,000.00", "₹160.00", "₹0.00", "₹840.00",
   ]);
-  assert.deepEqual(document.tables[1].rows[2].cells, ["Net sales", "₹840.00"]);
+  assert.deepEqual(document.tables[1].rows[3].cells, ["Net sales", "₹840.00"]);
   const html = buildA4DocumentHtml(document, settings);
   assert.match(html, /DSP-000023/);
   assert.match(html, /Driver &amp; Co/);
   assert.match(html, /North &lt;Zone&gt;/);
   assert.match(html, /Revision<\/strong> v3/);
   assert.match(html, /Bread &lt;large&gt;/);
+  assert.match(html, /size: A4 landscape/);
   assert.match(html, /table-header-group/);
 });
 
@@ -99,9 +100,9 @@ test("pending driver dispatch does not present speculative or missing returns as
   assert.equal(document.title, "Driver dispatch");
   assert.match(document.notice, /PENDING RETURNS/);
   assert.deepEqual(document.tables[0].rows[0].cells, [
-    "Bread <large>", "packet", "₹20.00", "50", "Pending", "Pending", "₹1,000.00", "Pending", "Pending",
+    "Bread <large>", "packet", "₹20.00", "50", "Pending", "Pending", "Pending", "₹1,000.00", "Pending", "Pending", "Pending",
   ]);
-  assert.deepEqual(document.tables[1].rows[2].cells, ["Net sales awaiting settlement", "Pending"]);
+  assert.deepEqual(document.tables[1].rows[3].cells, ["Net sales awaiting settlement", "Pending"]);
 });
 
 test("confirmed zero returns remain zero and cancelled sales retain historical amounts", () => {
@@ -112,7 +113,7 @@ test("confirmed zero returns remain zero and cancelled sales retain historical a
     items: [{ ...sale.items[0], returnedQuantity: "0", soldQuantity: "50", returnAmountMinor: 0, netSalesAmountMinor: 100000 }],
   });
   assert.equal(document.tables[0].rows[0].cells[4], "0");
-  assert.equal(document.tables[0].rows[0].cells[7], "₹0.00");
+  assert.equal(document.tables[0].rows[0].cells[8], "₹0.00");
   const cancelled = driverSaleDocument({
     ...sale,
     status: "cancelled",
@@ -121,5 +122,30 @@ test("confirmed zero returns remain zero and cancelled sales retain historical a
   assert.match(cancelled.notice, /CANCELLED - Excluded from sales totals/);
   assert.match(cancelled.notice, /Duplicate dispatch/);
   assert.equal(cancelled.tables[1].title, "Original values (cancelled)");
-  assert.deepEqual(cancelled.tables[1].rows[2].cells, ["Net sales", "₹840.00"]);
+  assert.deepEqual(cancelled.tables[1].rows[3].cells, ["Net sales", "₹840.00"]);
+});
+
+test("driver statement preserves saved crate quantities and separate damaged-return values", () => {
+  const document = driverSaleDocument({
+    ...sale,
+    damageReturnTotalMinor: 4000,
+    netSalesTotalMinor: 80000,
+    items: [{
+      ...sale.items[0],
+      piecesPerCrate: 12,
+      crateCount: 4,
+      loosePieces: 2,
+      damagedQuantity: "2",
+      soldQuantity: "40",
+      damageReturnAmountMinor: 4000,
+      netSalesAmountMinor: 80000,
+    }],
+  });
+  const cells = document.tables[0].rows[0].cells;
+  assert.match(cells[0], /50 pcs \(4 crates × 12 \+ 2 pcs\)/);
+  assert.equal(cells[1], "pcs");
+  assert.equal(cells[5], "2");
+  assert.equal(cells[9], "₹40.00");
+  assert.deepEqual(document.tables[1].rows[2].cells, ["Damage return value", "₹40.00"]);
+  assert.deepEqual(document.tables[1].rows[3].cells, ["Net sales", "₹800.00"]);
 });

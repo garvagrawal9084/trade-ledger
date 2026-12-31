@@ -102,6 +102,7 @@ export async function printInvoiceDocument(
       html,
       width: metrics.widthPt,
       height: metrics.heightPt,
+      ...(metrics.widthPt > metrics.heightPt ? { orientation: Print.Orientation.landscape } : {}),
       ...(process.env.EXPO_OS === "ios" ? { margins: metrics.marginsPt } : {}),
     });
     return { status: "printed" };

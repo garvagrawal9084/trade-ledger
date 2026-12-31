@@ -27,12 +27,20 @@ import {
   purchaseTotals,
   supplierPurchaseTotals,
   validatePurchaseDraft,
+  type PreviousCreditContext,
+  type PurchaseDraft,
   type PurchaseLineDraft,
   type SupplierPurchaseDraft,
 } from "./draft";
 import { PurchaseLineEditor } from "./purchase-line-editor";
 import { pricesForSupplier, readSupplierPrice, type SupplierPrice } from "./supplier-pricing-api";
-import { createPurchase, getCreditBalance } from "./purchase-api";
+import {
+  createEditDraftFromPurchase,
+  createPurchase,
+  editPurchase,
+  getCreditBalance,
+  type PurchaseDetail,
+} from "./purchase-api";
 
 type Stage = "form" | "supplier" | "products" | "review" | "saved";
 type CreditState = { version: string; balance: number | null; error: string | null };
@@ -58,13 +66,39 @@ function discountLabel(line: PurchaseLineDraft) {
   return `${formatMoney(discount.amountMinor)} ${discount.type === "perUnit" ? "per unit" : "per line"}`;
 }
 
-export function PurchaseInvoiceScreen() {
+type Props =
+  | { mode?: "create"; initialPurchase?: undefined }
+  | { mode: "edit"; initialPurchase: PurchaseDetail };
+
+export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Props = {}) {
+  const isEdit = mode === "edit" && !!initialPurchase;
   const insets = useSafeAreaInsets();
   const colors = usePalette();
-  const [initialDate] = useState(currentBusinessDate);
-  const [draft, setDraft] = useState(() => emptyPurchaseDraft(initialDate));
+  const [initialDate] = useState(() => (isEdit ? initialPurchase.businessDate : currentBusinessDate()));
+  const [initialSnapshot] = useState<PurchaseDraft>(() =>
+    isEdit ? createEditDraftFromPurchase(initialPurchase) : emptyPurchaseDraft(initialDate),
+  );
+  const [draft, setDraft] = useState<PurchaseDraft>(() =>
+    isEdit ? createEditDraftFromPurchase(initialPurchase) : emptyPurchaseDraft(initialDate),
+  );
+  const [reason, setReason] = useState("");
   const [stage, setStage] = useState<Stage>("form");
-  const [activeSupplierId, setActiveSupplierId] = useState<string | null>(null);
+  const [activeSupplierId, setActiveSupplierId] = useState<string | null>(() =>
+    isEdit ? (initialPurchase.suppliers.find(s => s.supplierId)?.supplierId ?? null) : null,
+  );
+  const previousCredits = useMemo<Record<string, PreviousCreditContext>>(() => {
+    if (!isEdit) return {};
+    const map: Record<string, PreviousCreditContext> = {};
+    for (const supplier of initialPurchase.suppliers) {
+      if (!supplier.supplierId) continue;
+      map[supplier.supplierId] = {
+        earnedMinor: supplier.creditEarnedMinor,
+        appliedMinor: supplier.creditAppliedMinor,
+        paidMinor: supplier.paidMinor,
+      };
+    }
+    return map;
+  }, [isEdit, initialPurchase]);
   const [productSelectionError, setProductSelectionError] = useState<string | null>(null);
   const [showErrors, setShowErrors] = useState(false);
   const [creditState, setCreditState] = useState<Record<string, CreditState>>({});
@@ -143,7 +177,7 @@ export function PurchaseInvoiceScreen() {
     if (!credit || credit.version !== creditVersion || credit.balance === null) continue;
     balances[id] = credit.balance;
     if (validation.suppliers[id].valid) {
-      try { groupTotals[id] = supplierPurchaseTotals(group, credit.balance); }
+      try { groupTotals[id] = supplierPurchaseTotals(group, credit.balance, previousCredits[id]); }
       catch (error) { groupErrors[id] = error instanceof Error ? error.message : "Invalid supplier totals."; }
     }
   }
@@ -151,15 +185,19 @@ export function PurchaseInvoiceScreen() {
   let totals: ReturnType<typeof purchaseTotals> | null = null;
   let totalsError: string | null = null;
   if (validation.valid && balancesLoaded) {
-    try { totals = purchaseTotals(draft, balances); }
+    try { totals = purchaseTotals(draft, balances, isEdit ? previousCredits : undefined); }
     catch (error) { totalsError = error instanceof Error ? error.message : "Invalid purchase totals."; }
   }
+  const reasonError = isEdit && !reason.trim() ? "Enter a reason for editing this finalized invoice." : undefined;
   const activeCredit = activeSupplierId && creditState[activeSupplierId]?.version === creditVersion ? creditState[activeSupplierId] : null;
+  const activePrevious = activeSupplierId ? previousCredits[activeSupplierId] : undefined;
   const activeValidation = activeSupplierId ? validation.suppliers[activeSupplierId] : undefined;
   const activeTotals = activeSupplierId ? groupTotals[activeSupplierId] : undefined;
   const activeError = activeSupplierId ? groupErrors[activeSupplierId] : undefined;
   const productCount = draft.suppliers.reduce((sum, group) => sum + group.lines.length, 0);
-  const dirty = draft.businessDate !== initialDate || draft.invoiceNumber.trim() !== "" || draft.suppliers.length > 0;
+  const dirty = isEdit
+    ? JSON.stringify(draft) !== JSON.stringify(initialSnapshot) || reason.trim() !== ""
+    : draft.businessDate !== initialDate || draft.invoiceNumber.trim() !== "" || draft.suppliers.length > 0;
 
   const disablePrevention = usePreventRemove(stage !== "saved" && (dirty || stage !== "form"), ({ repeat }) => {
     if (lock.current) return;
@@ -167,10 +205,16 @@ export function PurchaseInvoiceScreen() {
       setStage("form");
       return;
     }
-    confirmChange("Discard purchase invoice?", "All unsaved supplier and product details will be lost.", "Discard", () => {
-      setDraft(emptyPurchaseDraft(initialDate));
-      repeat();
-    });
+    confirmChange(
+      isEdit ? "Discard changes?" : "Discard purchase invoice?",
+      isEdit ? "Your edits to this purchase invoice will not be saved." : "All unsaved supplier and product details will be lost.",
+      "Discard",
+      () => {
+        setDraft(initialSnapshot);
+        setReason("");
+        repeat();
+      },
+    );
   });
 
   function selectSupplier(supplier: MasterRecord) {
@@ -220,6 +264,7 @@ export function PurchaseInvoiceScreen() {
 
   function checkInvoice() {
     setShowErrors(true);
+    if (reasonError) return false;
     if (totals) return true;
     const incomplete = draft.suppliers.find(group => !groupTotals[group.supplier.id]);
     if (incomplete) setActiveSupplierId(incomplete.supplier.id);
@@ -237,9 +282,18 @@ export function PurchaseInvoiceScreen() {
     setSaveError(null);
     setStage("review");
     try {
-      setSaved(await createPurchase(draft, totals, requestId));
-      useLedgerStore.getState().markReportsDirty();
-      setStage("saved");
+      if (isEdit) {
+        const updated = await editPurchase(initialPurchase.id, initialPurchase.version, draft, totals, reason);
+        useLedgerStore.getState().markReportsDirty();
+        setStage("saved");
+        disablePrevention();
+        if (router.canGoBack()) router.back();
+        else router.replace({ pathname: "/purchases/invoice/[id]", params: { id: updated.id } });
+      } else {
+        setSaved(await createPurchase(draft, totals, requestId));
+        useLedgerStore.getState().markReportsDirty();
+        setStage("saved");
+      }
     } catch (error) { setSaveError(errorMessage(error)); }
     finally { lock.current = false; setSaving(false); }
   }
@@ -366,7 +420,7 @@ export function PurchaseInvoiceScreen() {
   if (stage === "review") {
     return (
       <View className="flex-1 bg-canvas dark:bg-canvas-dark">
-        <Stack.Screen options={{ title: "Review purchase invoice" }} />
+        <Stack.Screen options={{ title: isEdit ? "Review invoice edits" : "Review purchase invoice" }} />
         <ScrollView
           className="flex-1"
           contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
@@ -374,7 +428,7 @@ export function PurchaseInvoiceScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <DocumentHero
-            eyebrow="Review invoice"
+            eyebrow={isEdit ? `Edit ${initialPurchase.invoiceNumber}` : "Review invoice"}
             title={draft.invoiceNumber.trim() || formatBusinessDate(draft.businessDate)}
             subtitle={draft.invoiceNumber.trim() ? formatBusinessDate(draft.businessDate) : undefined}
             metricLabel={totals ? "Total payable" : undefined}
@@ -447,6 +501,11 @@ export function PurchaseInvoiceScreen() {
           </View>
 
           {totals ? <InvoiceTotals totals={totals} /> : null}
+          {isEdit && reason.trim() ? (
+            <FormSection title="Edit reason">
+              <Text className="text-body text-ink dark:text-ink-dark">{reason.trim()}</Text>
+            </FormSection>
+          ) : null}
           {saveError ? (
             <View
               className="rounded-2xl border border-danger bg-dangersoft px-4 py-4 dark:border-danger-dark dark:bg-dangersoft-dark"
@@ -461,7 +520,7 @@ export function PurchaseInvoiceScreen() {
 
         <BottomActionBar>
           <ActionButton
-            label={saving ? "Saving…" : "Save complete invoice"}
+            label={saving ? "Saving…" : isEdit ? "Save invoice changes" : "Save complete invoice"}
             onPress={() => void save()}
             busy={saving}
             disabled={!totals}
@@ -481,7 +540,7 @@ export function PurchaseInvoiceScreen() {
 
   return (
     <View className="flex-1 bg-canvas dark:bg-canvas-dark">
-      <Stack.Screen options={{ title: "New purchase invoice" }} />
+      <Stack.Screen options={{ title: isEdit ? `Edit ${initialPurchase.supplierInvoiceNumber ?? initialPurchase.invoiceNumber}` : "New purchase invoice" }} />
       <ScrollView
         className="flex-1"
         contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
@@ -661,11 +720,19 @@ export function PurchaseInvoiceScreen() {
 
             <FormSection title="Supplier credit">
               <View className="flex-row items-center justify-between gap-4">
-                <Text className="text-body text-muted dark:text-muted-dark">Available prior credit</Text>
+                <Text className="text-body text-muted dark:text-muted-dark">
+                  {activePrevious ? "Current credit balance" : "Available prior credit"}
+                </Text>
                 <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
                   {activeCredit?.balance != null ? formatMoney(activeCredit.balance) : "Loading…"}
                 </Text>
               </View>
+              {activePrevious ? (
+                <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                  Previously on this invoice: applied {formatMoney(activePrevious.appliedMinor)} · earned {formatMoney(activePrevious.earnedMinor)}
+                  {activePrevious.paidMinor > 0 ? ` · paid ${formatMoney(activePrevious.paidMinor)}` : ""}
+                </Text>
+              ) : null}
               {activeCredit?.error ? (
                 <View className="gap-2">
                   <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
@@ -713,6 +780,21 @@ export function PurchaseInvoiceScreen() {
           </>
         ) : null}
 
+        {isEdit ? (
+          <FormSection title="Correction reason (required)">
+            <FormField
+              label="Reason for editing finalized invoice"
+              value={reason}
+              onChangeText={setReason}
+              placeholder="e.g. Corrected unit price or crate count from supplier bill"
+              maxLength={500}
+              multiline
+              error={showErrors ? reasonError : undefined}
+              testID="purchase-edit-reason"
+            />
+          </FormSection>
+        ) : null}
+
         {totals ? <InvoiceTotals totals={totals} /> : null}
         {showErrors && totalsError ? (
           <Text accessibilityRole="alert" className="text-meta font-medium text-danger dark:text-danger-dark">
@@ -751,8 +833,9 @@ export function PurchaseInvoiceScreen() {
             testID="review-purchase"
           />
           <ActionButton
-            label="Save complete invoice"
+            label={saving ? "Saving…" : isEdit ? "Save changes" : "Save complete invoice"}
             onPress={() => void save()}
+            busy={saving}
             testID="save-purchase"
             style={{ flex: 1 }}
           />

@@ -295,6 +295,14 @@ export default function DriverDispatchDetailScreen() {
           ]}
         />
 
+        <ActionButton
+          label="Print / PDF"
+          icon={{ ios: "printer", android: "print", web: "print" }}
+          onPress={() => router.push({ pathname: "/sales/dispatches/print/[id]", params: { id: sale.id } })}
+          disabled={refreshing || settling || cancelling}
+          testID="open-driver-print"
+        />
+
         {!isCancelled ? (
           <View className="flex-row gap-4">
             <ActionButton
@@ -388,7 +396,7 @@ export default function DriverDispatchDetailScreen() {
                         {item.productName}
                       </Text>
                       <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                        Dispatched {formatCrateBreakdown(item)} × {formatMoney(item.saleUnitPriceMinor)}
+                        Dispatched {formatCrateBreakdown({ ...item, quantity: item.dispatchedQuantity })} × {formatMoney(item.saleUnitPriceMinor)}
                       </Text>
                     </View>
                     <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
@@ -517,7 +525,7 @@ export default function DriverDispatchDetailScreen() {
                           {item.productName}
                         </Text>
                         <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
-                          Sent {formatCrateBreakdown(item)}
+                          Sent {formatCrateBreakdown({ ...item, quantity: item.dispatchedQuantity })}
                         </Text>
                         <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
                           Good ret {item.returnedQuantity ?? "—"} · Dmg {item.damagedQuantity ?? "0"} · Sold {item.soldQuantity ?? "—"} {unitText}
