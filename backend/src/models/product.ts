@@ -5,12 +5,14 @@ import {
   documentOptions,
   moneyField,
   nameField,
+  optionalPositiveIntegerField,
 } from "./fields.ts";
 
 const productSchema = new Schema(
   {
     name: nameField,
     unit: { type: String, trim: true },
+    piecesPerCrate: optionalPositiveIntegerField,
     currency: currencyField,
     defaultPurchasePriceMinor: moneyField,
     defaultSalePriceMinor: moneyField,
@@ -19,6 +21,16 @@ const productSchema = new Schema(
   },
   { ...documentOptions, optimisticConcurrency: true },
 );
+
+productSchema.pre("validate", function () {
+  const isCrate = typeof this.unit === "string" && this.unit.trim().toLowerCase() === "crate";
+  if (isCrate && this.piecesPerCrate == null) {
+    this.invalidate("piecesPerCrate", "Enter how many pieces are in one crate.");
+  }
+  if (!isCrate && this.piecesPerCrate != null) {
+    this.invalidate("piecesPerCrate", "Pieces per crate can only be set when the unit is crate.");
+  }
+});
 
 productSchema.index({ active: 1, name: 1 });
 

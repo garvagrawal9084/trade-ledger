@@ -1,5 +1,5 @@
 import mongoose, { Types } from "mongoose";
-import { AuditLog, Counter, Driver, DriverSale, Product } from "../models/index.ts";
+import { Area, AuditLog, Counter, Driver, DriverSale, Product } from "../models/index.ts";
 import { ApiError, invalidInput } from "../utils/api-error.ts";
 import {
   calculateDispatchLine,
@@ -33,6 +33,8 @@ type DriverSaleLean = {
   dispatchNumber: string;
   driverId: Types.ObjectId;
   driverName: string;
+  areaId?: Types.ObjectId | null;
+  areaName?: string | null;
   currency: string;
   items: DriverSaleLineLean[];
   grossTotalMinor: number | null;
@@ -69,6 +71,8 @@ function serializeBase(record: DriverSaleLean) {
     businessDate: record.businessDate,
     driverId: record.driverId.toString(),
     driverName: record.driverName,
+    areaId: record.areaId ? record.areaId.toString() : null,
+    areaName: record.areaName ?? null,
     currency: record.currency,
     status: record.status,
     itemCount: record.items.length,
@@ -126,12 +130,14 @@ function snapshotCreateSource(
 ): {
   businessDate: string;
   driverId: string;
+  areaId: string | null;
   items: { productId: string; dispatchedQuantity: string; saleUnitPriceMinor: number }[];
 } | null {
   if (!earliestAudit) {
     return {
       businessDate: record.businessDate,
       driverId: record.driverId.toString(),
+      areaId: record.areaId ? record.areaId.toString() : null,
       items: record.items.map(line => ({
         productId: line.productId.toString(),
         dispatchedQuantity: line.dispatchedQuantity.toString(),
@@ -171,6 +177,7 @@ function snapshotCreateSource(
   return {
     businessDate: snapshot.businessDate,
     driverId: String(snapshot.driverId),
+    areaId: snapshot.areaId == null ? null : String(snapshot.areaId),
     items,
   };
 }
@@ -200,6 +207,7 @@ async function existingCreateResult(input: DriverSaleCreateInput, session?: mong
 export async function listDriverSales(options: DriverSaleListOptions) {
   const filter: Record<string, unknown> = {};
   if (options.driverId) filter.driverId = new Types.ObjectId(options.driverId);
+  if (options.areaId) filter.areaId = new Types.ObjectId(options.areaId);
   if (options.status !== "all") filter.status = options.status;
   if (options.businessDate) filter.businessDate = options.businessDate;
 
@@ -234,6 +242,7 @@ export async function createDriverSale(input: DriverSaleCreateInput) {
   if (previous) return previous;
 
   const driverObjectId = new Types.ObjectId(input.driverId);
+  const areaObjectId = new Types.ObjectId(input.areaId);
   const productObjectIds = input.items.map(item => new Types.ObjectId(item.productId));
 
   try {
@@ -246,6 +255,11 @@ export async function createDriverSale(input: DriverSaleCreateInput) {
         .session(session)
         .lean<{ _id: Types.ObjectId; name: string; active: boolean }>();
       if (!driver?.active) throw invalidInput("Choose an active delivery driver.");
+
+      const area = await Area.findById(areaObjectId)
+        .session(session)
+        .lean<{ _id: Types.ObjectId; name: string; active: boolean }>();
+      if (!area?.active) throw invalidInput("Choose an active selling area.");
 
       const products = await Product.find({ _id: { $in: productObjectIds }, active: true })
         .session(session)
@@ -287,6 +301,8 @@ export async function createDriverSale(input: DriverSaleCreateInput) {
           idempotencyKey: input.idempotencyKey,
           driverId: driver._id,
           driverName: driver.name,
+          areaId: area._id,
+          areaName: area.name,
           currency: "INR",
           items: lines,
           grossTotalMinor,
@@ -417,6 +433,19 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
       nextDriverName = nextDriver.name;
     }
 
+    let nextAreaId = sale.areaId ?? null;
+    let nextAreaName = sale.areaName ?? null;
+    if (input.areaId && input.areaId !== (sale.areaId?.toString() ?? null)) {
+      const nextArea = await Area.findById(new Types.ObjectId(input.areaId))
+        .session(session)
+        .lean<{ _id: Types.ObjectId; name: string; active: boolean }>();
+      if (!nextArea?.active) {
+        throw invalidInput("Choose an active selling area.");
+      }
+      nextAreaId = nextArea._id;
+      nextAreaName = nextArea.name;
+    }
+
     const existingLineMap = new Map(
       sale.items.map(line => [line.productId.toString(), { productId: line.productId, productName: line.productName, unit: line.unit }]),
     );
@@ -504,6 +533,8 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
     sale.businessDate = input.businessDate;
     sale.driverId = nextDriverId;
     sale.driverName = nextDriverName;
+    sale.areaId = nextAreaId;
+    sale.areaName = nextAreaName;
     sale.set("items", nextItems);
     sale.grossTotalMinor = sumMinorAmounts(nextItems.map(line => line.grossAmountMinor));
     if (isFinalized) {

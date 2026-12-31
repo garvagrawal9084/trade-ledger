@@ -10,10 +10,29 @@ export class SchemaInitializationError extends Error {
   }
 }
 
-function previousPurchaseValidator(validator: ReturnType<typeof createCollectionValidator>) {
+function previousProductValidator(validator: ReturnType<typeof createCollectionValidator>) {
   const previous = structuredClone(validator);
-  delete previous.$jsonSchema.properties?.suppliers;
-  delete previous.$jsonSchema.properties?.items?.items?.properties?.supplierId;
+  delete previous.$jsonSchema.properties?.piecesPerCrate;
+  return previous;
+}
+
+function previousPurchaseValidators(validator: ReturnType<typeof createCollectionValidator>) {
+  const withoutCrateFields = structuredClone(validator);
+  delete withoutCrateFields.$jsonSchema.properties?.items?.items?.properties?.piecesPerCrate;
+  delete withoutCrateFields.$jsonSchema.properties?.items?.items?.properties?.crateCount;
+  delete withoutCrateFields.$jsonSchema.properties?.items?.items?.properties?.loosePieces;
+
+  const withoutSupplierGroups = structuredClone(withoutCrateFields);
+  delete withoutSupplierGroups.$jsonSchema.properties?.suppliers;
+  delete withoutSupplierGroups.$jsonSchema.properties?.items?.items?.properties?.supplierId;
+
+  return [withoutCrateFields, withoutSupplierGroups];
+}
+
+function previousDriverSaleValidator(validator: ReturnType<typeof createCollectionValidator>) {
+  const previous = structuredClone(validator);
+  delete previous.$jsonSchema.properties?.areaId;
+  delete previous.$jsonSchema.properties?.areaName;
   return previous;
 }
 
@@ -42,7 +61,19 @@ export async function initializeDatabaseSchema() {
     }
 
     let current = await database.listCollections({ name }, { nameOnly: false }).next();
-    if (name === "purchases" && current && isDeepStrictEqual(current.options?.validator, previousPurchaseValidator(validator)) &&
+    if (name === "products" && current && isDeepStrictEqual(current.options?.validator, previousProductValidator(validator)) &&
+      (current.options?.validationAction ?? "error") === "error" && (current.options?.validationLevel ?? "strict") === "strict") {
+      await database.command({ collMod: name, validator, validationAction: "error", validationLevel: "strict" });
+      current = await database.listCollections({ name }, { nameOnly: false }).next();
+    }
+    const currentValidator = current?.options?.validator;
+    if (name === "purchases" && current &&
+      previousPurchaseValidators(validator).some(previous => isDeepStrictEqual(currentValidator, previous)) &&
+      (current.options?.validationAction ?? "error") === "error" && (current.options?.validationLevel ?? "strict") === "strict") {
+      await database.command({ collMod: name, validator, validationAction: "error", validationLevel: "strict" });
+      current = await database.listCollections({ name }, { nameOnly: false }).next();
+    }
+    if (name === "driverSales" && current && isDeepStrictEqual(current.options?.validator, previousDriverSaleValidator(validator)) &&
       (current.options?.validationAction ?? "error") === "error" && (current.options?.validationLevel ?? "strict") === "strict") {
       await database.command({ collMod: name, validator, validationAction: "error", validationLevel: "strict" });
       current = await database.listCollections({ name }, { nameOnly: false }).next();

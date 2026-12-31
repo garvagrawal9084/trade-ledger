@@ -1,14 +1,17 @@
-import { model, Schema } from "mongoose";
+import { model, Schema, Types } from "mongoose";
 import {
   businessDateField,
   currencyField,
   decimalAtMost,
+  decimalsAddTo,
   discountSchema,
   financialDocumentOptions,
   idempotencyKeyField,
   matchesMinorTotal,
   moneyField,
   nameField,
+  optionalNonnegativeIntegerField,
+  optionalPositiveIntegerField,
   pendingMoneyField,
   quantityField,
 } from "./fields.ts";
@@ -19,6 +22,9 @@ const purchaseLineSchema = new Schema(
     productId: { type: Schema.Types.ObjectId, ref: "Product", required: true },
     productName: nameField,
     unit: { type: String, trim: true },
+    piecesPerCrate: optionalPositiveIntegerField,
+    crateCount: optionalNonnegativeIntegerField,
+    loosePieces: optionalNonnegativeIntegerField,
     unitPriceMinor: moneyField,
     quantity: quantityField,
     damagedQuantity: quantityField,
@@ -37,6 +43,31 @@ const purchaseLineSchema = new Schema(
 );
 
 purchaseLineSchema.pre("validate", function () {
+  const hasCrateFields =
+    this.piecesPerCrate != null || this.crateCount != null || this.loosePieces != null;
+  if (hasCrateFields) {
+    if (this.piecesPerCrate == null || this.crateCount == null || this.loosePieces == null) {
+      this.invalidate(
+        "crateCount",
+        "Crate purchases require pieces per crate, crate count, and loose pieces.",
+      );
+    } else if (this.quantity != null) {
+      const expected =
+        BigInt(this.crateCount) * BigInt(this.piecesPerCrate) + BigInt(this.loosePieces);
+      if (
+        !decimalsAddTo(
+          Types.Decimal128.fromString(expected.toString()),
+          Types.Decimal128.fromString("0"),
+          this.quantity,
+        )
+      ) {
+        this.invalidate(
+          "quantity",
+          "Total quantity must equal crates × pieces per crate + loose pieces.",
+        );
+      }
+    }
+  }
   if (
     this.quantity != null &&
     this.damagedQuantity != null &&

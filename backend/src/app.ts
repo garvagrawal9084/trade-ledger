@@ -7,12 +7,14 @@ import { createMasterDataRouter } from "./routes/master-data-routes.ts";
 import { driverSaleRouter } from "./routes/driver-sale-routes.ts";
 import { paymentRouter } from "./routes/payment-routes.ts";
 import { purchaseRouter } from "./routes/purchase-routes.ts";
+import { areaService } from "./services/area-service.ts";
+import { areaProductService } from "./services/area-product-service.ts";
 import { driverService } from "./services/driver-service.ts";
 import { productService } from "./services/product-service.ts";
 import { supplierService } from "./services/supplier-service.ts";
 import { supplierProductService } from "./services/supplier-product-service.ts";
 import { ApiError } from "./utils/api-error.ts";
-import { parseDirectoryInput, parseProductInput, parseSupplierProductInput, parseSupplierProductListOptions } from "./validators/master-data.ts";
+import { parseAreaProductInput, parseAreaProductListOptions, parseDirectoryInput, parseProductInput, parseSupplierProductInput, parseSupplierProductListOptions } from "./validators/master-data.ts";
 
 export function createApp({ connectOnRequest = false } = {}) {
   const app = express();
@@ -30,7 +32,7 @@ export function createApp({ connectOnRequest = false } = {}) {
     const requestId = randomUUID();
     response.locals.requestId = requestId;
     const resource = request.path.split("/")[1];
-    if (["products", "suppliers", "drivers", "supplier-products", "purchases", "payments", "driver-sales", "health"].includes(resource)) {
+    if (["products", "suppliers", "drivers", "areas", "supplier-products", "area-products", "purchases", "payments", "driver-sales", "health"].includes(resource)) {
       response.locals.resource = resource;
     }
     response.setHeader("X-Request-Id", requestId);
@@ -59,7 +61,7 @@ export function createApp({ connectOnRequest = false } = {}) {
   });
 
   if (connectOnRequest) {
-    app.use(["/health", "/products", "/suppliers", "/drivers", "/supplier-products", "/purchases", "/payments", "/driver-sales"], async (_request, _response, next) => {
+    app.use(["/health", "/products", "/suppliers", "/drivers", "/areas", "/supplier-products", "/area-products", "/purchases", "/payments", "/driver-sales"], async (_request, _response, next) => {
       await ensureDatabaseConnected();
       next();
     });
@@ -77,7 +79,9 @@ export function createApp({ connectOnRequest = false } = {}) {
   app.use("/products", createMasterDataRouter(productService, parseProductInput));
   app.use("/suppliers", createMasterDataRouter(supplierService, parseDirectoryInput));
   app.use("/drivers", createMasterDataRouter(driverService, parseDirectoryInput));
+  app.use("/areas", createMasterDataRouter(areaService, parseDirectoryInput));
   app.use("/supplier-products", createMasterDataRouter(supplierProductService, parseSupplierProductInput, parseSupplierProductListOptions));
+  app.use("/area-products", createMasterDataRouter(areaProductService, parseAreaProductInput, parseAreaProductListOptions));
   app.use("/purchases", purchaseRouter);
   app.use("/payments", paymentRouter);
   app.use("/driver-sales", driverSaleRouter);

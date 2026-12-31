@@ -19,6 +19,28 @@ export const nonnegativeIntegerField = {
   },
 } as const;
 
+export const optionalPositiveIntegerField = {
+  type: Number,
+  required: false,
+  default: null,
+  validate: {
+    validator: (value: number | null) =>
+      value == null || (Number.isSafeInteger(value) && value >= 1),
+    message: "Value must be a positive, safe integer.",
+  },
+} as const;
+
+export const optionalNonnegativeIntegerField = {
+  type: Number,
+  required: false,
+  default: null,
+  validate: {
+    validator: (value: number | null) =>
+      value == null || (Number.isSafeInteger(value) && value >= 0),
+    message: "Value must be a nonnegative, safe integer.",
+  },
+} as const;
+
 export const moneyField = {
   ...nonnegativeIntegerField,
   validate: {

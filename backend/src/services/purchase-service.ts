@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import mongoose, { Types } from "mongoose";
 import { Counter, Payment, Product, Purchase, PurchaseCredit, Supplier, SupplierCreditBalance, SupplierProduct } from "../models/index.ts";
-import { decimalAtMost, isNonnegativeDecimal } from "../models/fields.ts";
+import { decimalAtMost, decimalsAddTo, isNonnegativeDecimal } from "../models/fields.ts";
 import { ApiError, invalidInput } from "../utils/api-error.ts";
 import { computeOutstandingMinor } from "../utils/payment-validation.ts";
 import { calculatePurchaseLine, sumMinorAmounts } from "../utils/purchase-calculation.ts";
@@ -14,6 +14,13 @@ function object(value: unknown) {
 
 function money(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw invalidInput("Enter a nonnegative amount in minor units.");
+  return value;
+}
+
+function nonnegativeInteger(value: unknown, field: string) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw invalidInput(`${field} must be a nonnegative whole number.`);
+  }
   return value;
 }
 
@@ -57,19 +64,55 @@ function parseSupplierPurchase(value: unknown, legacy: boolean) {
 
   const items = input.items.map(value => {
     const row = object(value);
-    if (Object.keys(row).some(key => !["productId", "quantity", "damagedQuantity", "unitPriceMinor", "less", "damageCreditMinor"].includes(key))) throw invalidInput("Unknown purchase line field.");
-    const delivered = quantity(row.quantity);
+    if (Object.keys(row).some(key => !["productId", "quantity", "crateCount", "loosePieces", "damagedQuantity", "unitPriceMinor", "less", "damageCreditMinor"].includes(key))) throw invalidInput("Unknown purchase line field.");
+    const hasCrateInput = Object.hasOwn(row, "crateCount") || Object.hasOwn(row, "loosePieces");
     const damaged = quantity(row.damagedQuantity);
-    if (decimalAtMost(delivered, Types.Decimal128.fromString("0")) || !decimalAtMost(damaged, delivered)) throw invalidInput("Enter a positive quantity and damage no greater than the quantity.");
     const credit = money(row.damageCreditMinor);
     if (credit && decimalAtMost(damaged, Types.Decimal128.fromString("0"))) throw invalidInput("Damage credit requires a damaged quantity.");
     const less = readDiscount(row.less, "less");
     if (!less) throw invalidInput("Choose a LESS type for every line.");
     const unitPriceMinor = money(row.unitPriceMinor);
+    const productId = parseRecordId(row.productId);
+    const normalizedProductId = legacy ? productId : productId.toLowerCase();
+
+    if (hasCrateInput) {
+      if (!Object.hasOwn(row, "crateCount")) throw invalidInput("Enter the number of crates.");
+      const crateCount = nonnegativeInteger(row.crateCount, "crateCount");
+      const loosePieces = row.loosePieces === undefined ? 0 : nonnegativeInteger(row.loosePieces, "loosePieces");
+      if (crateCount === 0 && loosePieces === 0) throw invalidInput("Enter at least one crate or loose piece.");
+      const submittedQuantity = Object.hasOwn(row, "quantity") ? quantity(row.quantity) : null;
+      return {
+        productId: normalizedProductId,
+        quantity: submittedQuantity,
+        crateCount,
+        loosePieces,
+        damagedQuantity: damaged,
+        unitPriceMinor,
+        less,
+        damageCreditMinor: credit,
+        grossAmountMinor: null as number | null,
+        discountAmountMinor: null as number | null,
+        totalAmountMinor: null as number | null,
+      };
+    }
+
+    const delivered = quantity(row.quantity);
+    if (decimalAtMost(delivered, Types.Decimal128.fromString("0")) || !decimalAtMost(damaged, delivered)) throw invalidInput("Enter a positive quantity and damage no greater than the quantity.");
     try {
       const amounts = calculatePurchaseLine(delivered.toString(), unitPriceMinor, discountJson(less));
-      const productId = parseRecordId(row.productId);
-      return { productId: legacy ? productId : productId.toLowerCase(), quantity: delivered, damagedQuantity: damaged, unitPriceMinor, less, damageCreditMinor: credit, ...amounts };
+      return {
+        productId: normalizedProductId,
+        quantity: delivered as Types.Decimal128 | null,
+        crateCount: null as number | null,
+        loosePieces: null as number | null,
+        damagedQuantity: damaged,
+        unitPriceMinor,
+        less,
+        damageCreditMinor: credit,
+        grossAmountMinor: amounts.grossAmountMinor as number | null,
+        discountAmountMinor: amounts.discountAmountMinor as number | null,
+        totalAmountMinor: amounts.totalAmountMinor as number | null,
+      };
     } catch (error) { throw invalidInput(error instanceof Error ? error.message : "Invalid line amounts."); }
   });
   if (new Set(items.map(item => item.productId.toLowerCase())).size !== items.length) throw invalidInput("A product can appear only once per supplier.");
@@ -115,6 +158,9 @@ type PurchaseDetailLean = PurchaseSnapshotSource & {
     productId: Types.ObjectId;
     productName: string;
     unit?: string | null;
+    piecesPerCrate?: number | null;
+    crateCount?: number | null;
+    loosePieces?: number | null;
     quantity: Types.Decimal128;
     damagedQuantity: Types.Decimal128;
     unitPriceMinor: number;
@@ -243,6 +289,7 @@ export async function getPurchase(id: string) {
     const credit = credits.find(item => item.supplierId.toString() === supplier.supplierId);
     const items = purchase.items.filter(line => !purchase.suppliers?.length || line.supplierId?.toString() === supplier.supplierId)
       .map(line => ({ supplierId: supplier.supplierId, productId: line.productId.toString(), productName: line.productName, unit: line.unit ?? null,
+        piecesPerCrate: line.piecesPerCrate ?? null, crateCount: line.crateCount ?? null, loosePieces: line.loosePieces ?? null,
         quantity: line.quantity.toString(), damagedQuantity: line.damagedQuantity.toString(), unitPriceMinor: line.unitPriceMinor,
         less: line.less
           ? { type: line.less.type, percentage: line.less.percentage?.toString() ?? null, amountMinor: line.less.amountMinor ?? null }
@@ -308,8 +355,15 @@ async function existingResult(key: string, fingerprint: string, session?: mongoo
 }
 
 function makeFingerprint(input: ReturnType<typeof parsePurchaseInput>) {
-  const suppliers = input.suppliers.map(supplier => ({ ...supplier, items: supplier.items.map(line => ({ ...line,
-    quantity: line.quantity.toString(), damagedQuantity: line.damagedQuantity.toString(), less: discountJson(line.less) })) }));
+  const suppliers = input.suppliers.map(supplier => ({ ...supplier, items: supplier.items.map(line => {
+    const base = { ...line,
+      quantity: line.quantity?.toString() ?? null, damagedQuantity: line.damagedQuantity.toString(), less: discountJson(line.less) };
+    if (line.crateCount === null) {
+      const { crateCount: _crateCount, loosePieces: _loosePieces, ...legacyLine } = base;
+      return legacyLine;
+    }
+    return base;
+  }) }));
   // Existing single-supplier requests must retain their original idempotency fingerprint.
   const body = input.legacy ? { businessDate: input.businessDate, supplierId: suppliers[0].supplierId,
     supplierInvoiceNumber: suppliers[0].supplierInvoiceNumber, idempotencyKey: input.idempotencyKey,
@@ -353,13 +407,69 @@ async function prepareSuppliers(inputs: SupplierPurchaseInput[], session: mongoo
     }
     const lines = input.items.map(line => {
       const product = productMap.get(line.productId.toLowerCase())!;
-      return { productId: product._id, productName: product.name, unit: product.unit, unitPriceMinor: line.unitPriceMinor, quantity: line.quantity,
-        damagedQuantity: line.damagedQuantity, less: line.less, damageTreatment: "reportedOnly", grossAmountMinor: line.grossAmountMinor,
-        damageDeductionMinor: 0, discountAmountMinor: line.discountAmountMinor, totalAmountMinor: line.totalAmountMinor };
+      if (line.crateCount !== null) {
+        if (product.piecesPerCrate == null) {
+          throw invalidInput(`${product.name} is not configured as a crate product.`);
+        }
+        const totalPieces =
+          BigInt(line.crateCount) * BigInt(product.piecesPerCrate) + BigInt(line.loosePieces ?? 0);
+        if (totalPieces <= 0n) {
+          throw invalidInput(`Enter at least one crate or loose piece for ${product.name}.`);
+        }
+        const delivered = Types.Decimal128.fromString(totalPieces.toString());
+        if (
+          line.quantity !== null &&
+          !decimalsAddTo(delivered, Types.Decimal128.fromString("0"), line.quantity)
+        ) {
+          throw invalidInput(
+            `Submitted quantity for ${product.name} does not match crates × pieces per crate + loose pieces.`,
+          );
+        }
+        if (!decimalAtMost(line.damagedQuantity, delivered)) {
+          throw invalidInput(`Damaged pieces cannot exceed total pieces received (${totalPieces.toString()} pcs) for ${product.name}.`);
+        }
+        let amounts: ReturnType<typeof calculatePurchaseLine>;
+        try {
+          amounts = calculatePurchaseLine(delivered.toString(), line.unitPriceMinor, discountJson(line.less));
+        } catch (error) {
+          throw invalidInput(error instanceof Error ? error.message : "Invalid line amounts.");
+        }
+        return {
+          productId: product._id,
+          productName: product.name,
+          unit: product.unit,
+          piecesPerCrate: product.piecesPerCrate,
+          crateCount: line.crateCount,
+          loosePieces: line.loosePieces ?? 0,
+          unitPriceMinor: line.unitPriceMinor,
+          quantity: delivered,
+          damagedQuantity: line.damagedQuantity,
+          less: line.less,
+          damageTreatment: "reportedOnly",
+          grossAmountMinor: amounts.grossAmountMinor,
+          damageDeductionMinor: 0,
+          discountAmountMinor: amounts.discountAmountMinor,
+          totalAmountMinor: amounts.totalAmountMinor,
+        };
+      }
+      return {
+        productId: product._id,
+        productName: product.name,
+        unit: product.unit,
+        unitPriceMinor: line.unitPriceMinor,
+        quantity: line.quantity!,
+        damagedQuantity: line.damagedQuantity,
+        less: line.less,
+        damageTreatment: "reportedOnly",
+        grossAmountMinor: line.grossAmountMinor!,
+        damageDeductionMinor: 0,
+        discountAmountMinor: line.discountAmountMinor!,
+        totalAmountMinor: line.totalAmountMinor!,
+      };
     });
-    const gross = sumMinorAmounts(input.items.map(line => line.grossAmountMinor));
-    const discount = sumMinorAmounts(input.items.map(line => line.discountAmountMinor));
-    const net = sumMinorAmounts(input.items.map(line => line.totalAmountMinor));
+    const gross = sumMinorAmounts(lines.map(line => line.grossAmountMinor));
+    const discount = sumMinorAmounts(lines.map(line => line.discountAmountMinor));
+    const net = sumMinorAmounts(lines.map(line => line.totalAmountMinor));
     const earned = sumMinorAmounts(input.items.map(line => line.damageCreditMinor));
     const account = accountMap.get(supplierKey);
     const prior = account?.balanceMinor ?? 0;

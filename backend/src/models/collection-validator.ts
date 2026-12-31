@@ -20,9 +20,16 @@ function addDatabaseConstraints(schema: JsonSchema) {
       name.endsWith("Minor") ||
       name === "sequence" ||
       name === "previousVersion" ||
-      name === "__v"
+      name === "__v" ||
+      name === "crateCount" ||
+      name === "loosePieces"
     ) {
       property.minimum = 0;
+      property.maximum = Number.MAX_SAFE_INTEGER;
+      property.multipleOf = 1;
+    }
+    if (name === "piecesPerCrate") {
+      property.minimum = 1;
       property.maximum = Number.MAX_SAFE_INTEGER;
       property.multipleOf = 1;
     }

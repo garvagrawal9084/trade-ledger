@@ -16,6 +16,7 @@ export type DiscountInput =
 
 export type ProductInput = NamedInput & {
   unit?: string | null;
+  piecesPerCrate?: number | null;
   defaultPurchasePriceMinor?: number;
   defaultSalePriceMinor?: number;
   defaultLess?: DiscountInput | null;
@@ -142,11 +143,20 @@ export function parseDirectoryInput(body: unknown, mode: InputMode) {
   return readNamedFields(input, mode);
 }
 
+function readOptionalPositiveInteger(value: unknown, field: string) {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    throw invalidInput(`${field} must be a positive integer.`);
+  }
+  return value;
+}
+
 export function parseProductInput(body: unknown, mode: InputMode): ProductInput {
   const input = readObject(body, "Request body");
   allowFields(input, [
     "name",
     "unit",
+    "piecesPerCrate",
     "defaultPurchasePriceMinor",
     "defaultSalePriceMinor",
     "defaultLess",
@@ -156,7 +166,24 @@ export function parseProductInput(body: unknown, mode: InputMode): ProductInput 
   const result: ProductInput = readNamedFields(input, mode);
 
   if (Object.hasOwn(input, "unit")) {
-    result.unit = input.unit === null ? null : nonemptyString(input.unit, "unit");
+    if (input.unit === null) {
+      result.unit = null;
+    } else {
+      const normalized = nonemptyString(input.unit, "unit");
+      result.unit = normalized.toLowerCase() === "crate" ? "crate" : normalized;
+    }
+  }
+  if (Object.hasOwn(input, "piecesPerCrate")) {
+    result.piecesPerCrate = readOptionalPositiveInteger(input.piecesPerCrate, "piecesPerCrate");
+  }
+  if (mode === "create") {
+    const isCrate = typeof result.unit === "string" && result.unit === "crate";
+    if (isCrate && result.piecesPerCrate == null) {
+      throw invalidInput("piecesPerCrate is required when unit is crate.");
+    }
+    if (!isCrate && result.piecesPerCrate != null) {
+      throw invalidInput("piecesPerCrate can only be set when unit is crate.");
+    }
   }
   if (mode === "create" || Object.hasOwn(input, "defaultPurchasePriceMinor")) {
     result.defaultPurchasePriceMinor = minorAmount(
@@ -262,6 +289,47 @@ export function parseSupplierProductListOptions(query: unknown): SupplierProduct
   return {
     ...parseListOptions(list),
     ...(supplierId === undefined ? {} : { supplierId: parseRecordId(supplierId) }),
+    ...(productId === undefined ? {} : { productId: parseRecordId(productId) }),
+  };
+}
+
+export type AreaProductInput = {
+  areaId?: string;
+  productId?: string;
+  salePriceMinor?: number;
+  active?: boolean;
+};
+
+export function parseAreaProductInput(body: unknown, mode: InputMode): AreaProductInput {
+  const input = readObject(body, "Request body");
+  const allowed = ["salePriceMinor", "active"];
+  if (mode === "create") allowed.push("areaId", "productId");
+  allowFields(input, allowed);
+  requireUpdate(input, mode);
+
+  const result: AreaProductInput = {};
+  if (mode === "create") {
+    result.areaId = parseRecordId(input.areaId);
+    result.productId = parseRecordId(input.productId);
+  }
+  if (mode === "create" || Object.hasOwn(input, "salePriceMinor")) {
+    result.salePriceMinor = minorAmount(input.salePriceMinor, "salePriceMinor");
+  }
+  if (Object.hasOwn(input, "active")) {
+    if (typeof input.active !== "boolean") throw invalidInput("active must be a boolean.");
+    result.active = input.active;
+  }
+
+  return result;
+}
+
+export type AreaProductListOptions = ListOptions & { areaId?: string; productId?: string };
+
+export function parseAreaProductListOptions(query: unknown): AreaProductListOptions {
+  const { areaId, productId, ...list } = readObject(query, "Query parameters");
+  return {
+    ...parseListOptions(list),
+    ...(areaId === undefined ? {} : { areaId: parseRecordId(areaId) }),
     ...(productId === undefined ? {} : { productId: parseRecordId(productId) }),
   };
 }

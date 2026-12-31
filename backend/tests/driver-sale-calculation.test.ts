@@ -15,6 +15,8 @@ import {
 } from "../src/utils/driver-sale-calculation.ts";
 
 const driverId = "000000000000000000000001";
+const areaId = "000000000000000000000002";
+const otherAreaId = "000000000000000000000003";
 const productA = "000000000000000000000010";
 const productB = "000000000000000000000020";
 
@@ -64,10 +66,11 @@ test("decimal arithmetic and rounding compute exact driver dispatch and settled 
   });
 });
 
-test("create dispatch validation enforces date, driver, idempotency key, unique products and positive quantities", () => {
+test("create dispatch validation enforces date, driver, area, idempotency key, unique products and positive quantities", () => {
   const valid = parseDriverSaleCreateInput({
     businessDate: "2026-12-30",
     driverId,
+    areaId,
     idempotencyKey: "  dispatch-key-1  ",
     items: [
       { productId: productA, dispatchedQuantity: "050.0", saleUnitPriceMinor: 2000 },
@@ -75,6 +78,7 @@ test("create dispatch validation enforces date, driver, idempotency key, unique 
     ],
   });
   assert.equal(valid.idempotencyKey, "dispatch-key-1");
+  assert.equal(valid.areaId, areaId);
   assert.equal(valid.items[0].dispatchedQuantity, "50");
   assert.equal(valid.items[1].dispatchedQuantity, "12.5");
 
@@ -83,6 +87,7 @@ test("create dispatch validation enforces date, driver, idempotency key, unique 
       {
         businessDate: "2026-12-30",
         driverId: driverId.toUpperCase(),
+        areaId: areaId.toUpperCase(),
         items: [
           { productId: productB, dispatchedQuantity: "12.50", saleUnitPriceMinor: 3500 },
           { productId: productA, dispatchedQuantity: "50", saleUnitPriceMinor: 2000 },
@@ -97,6 +102,22 @@ test("create dispatch validation enforces date, driver, idempotency key, unique 
       {
         businessDate: "2026-12-30",
         driverId,
+        areaId: otherAreaId,
+        items: [
+          { productId: productB, dispatchedQuantity: "12.50", saleUnitPriceMinor: 3500 },
+          { productId: productA, dispatchedQuantity: "50", saleUnitPriceMinor: 2000 },
+        ],
+      },
+      valid,
+    ),
+    false,
+  );
+  assert.equal(
+    dispatchMatchesCreateInput(
+      {
+        businessDate: "2026-12-30",
+        driverId,
+        areaId,
         items: [
           { productId: productA, dispatchedQuantity: "49", saleUnitPriceMinor: 2000 },
           { productId: productB, dispatchedQuantity: "12.5", saleUnitPriceMinor: 3500 },
@@ -107,12 +128,13 @@ test("create dispatch validation enforces date, driver, idempotency key, unique 
     false,
   );
 
-  // Reject invalid date, zero quantity, duplicate products, unknown fields
-  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-02-30", driverId, idempotencyKey: "k", items: [{ productId: productA, dispatchedQuantity: "1", saleUnitPriceMinor: 100 }] }));
-  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-12-30", driverId, idempotencyKey: "k", items: [{ productId: productA, dispatchedQuantity: "0", saleUnitPriceMinor: 100 }] }));
-  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-12-30", driverId, idempotencyKey: "k", items: [{ productId: productA, dispatchedQuantity: "1", saleUnitPriceMinor: 100 }, { productId: productA, dispatchedQuantity: "2", saleUnitPriceMinor: 100 }] }));
-  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-12-30", driverId, idempotencyKey: "k", extra: true, items: [{ productId: productA, dispatchedQuantity: "1", saleUnitPriceMinor: 100 }] }));
-  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-12-30", driverId, idempotencyKey: "k", items: [] }));
+  // Reject invalid date, missing area, zero quantity, duplicate products, unknown fields
+  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-12-30", driverId, idempotencyKey: "k", items: [{ productId: productA, dispatchedQuantity: "1", saleUnitPriceMinor: 100 }] }));
+  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-02-30", driverId, areaId, idempotencyKey: "k", items: [{ productId: productA, dispatchedQuantity: "1", saleUnitPriceMinor: 100 }] }));
+  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-12-30", driverId, areaId, idempotencyKey: "k", items: [{ productId: productA, dispatchedQuantity: "0", saleUnitPriceMinor: 100 }] }));
+  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-12-30", driverId, areaId, idempotencyKey: "k", items: [{ productId: productA, dispatchedQuantity: "1", saleUnitPriceMinor: 100 }, { productId: productA, dispatchedQuantity: "2", saleUnitPriceMinor: 100 }] }));
+  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-12-30", driverId, areaId, idempotencyKey: "k", extra: true, items: [{ productId: productA, dispatchedQuantity: "1", saleUnitPriceMinor: 100 }] }));
+  assert.throws(() => parseDriverSaleCreateInput({ businessDate: "2026-12-30", driverId, areaId, idempotencyKey: "k", items: [] }));
 });
 
 test("settle, edit, cancel and list option validators reject invalid inputs", () => {
@@ -137,10 +159,12 @@ test("settle, edit, cancel and list option validators reject invalid inputs", ()
     version: 1,
     businessDate: "2026-12-30",
     driverId,
+    areaId,
     reason: "  Wrong bread count  ",
     items: [{ productId: productA, dispatchedQuantity: "25", returnedQuantity: "5", saleUnitPriceMinor: 2200 }],
   });
   assert.equal(editFinal.reason, "Wrong bread count");
+  assert.equal(editFinal.areaId, areaId);
   assert.equal(editFinal.items[0].returnedQuantity, "5");
   assert.throws(() =>
     parseDriverSaleEditInput({
@@ -156,10 +180,11 @@ test("settle, edit, cancel and list option validators reject invalid inputs", ()
   });
   assert.throws(() => parseDriverSaleCancelInput({ reason: "   " }));
 
-  assert.deepEqual(parseDriverSaleListOptions({ status: "dispatched", page: "2", limit: "15", driverId, businessDate: "2026-12-30" }), {
+  assert.deepEqual(parseDriverSaleListOptions({ status: "dispatched", page: "2", limit: "15", driverId, areaId, businessDate: "2026-12-30" }), {
     page: 2,
     limit: 15,
     driverId,
+    areaId,
     status: "dispatched",
     businessDate: "2026-12-30",
   });

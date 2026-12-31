@@ -13,6 +13,7 @@ export type DriverSaleCreateLineInput = {
 export type DriverSaleCreateInput = {
   businessDate: string;
   driverId: string;
+  areaId: string;
   idempotencyKey: string;
   items: DriverSaleCreateLineInput[];
 };
@@ -38,6 +39,7 @@ export type DriverSaleEditInput = {
   version: number;
   businessDate: string;
   driverId?: string;
+  areaId?: string;
   reason: string;
   items: DriverSaleEditLineInput[];
 };
@@ -51,6 +53,7 @@ export type DriverSaleListOptions = {
   page: number;
   limit: number;
   driverId?: string;
+  areaId?: string;
   status: "all" | DriverSaleStatus;
   businessDate?: string;
 };
@@ -264,12 +267,13 @@ function positiveInteger(value: unknown, field: string, fallback: number) {
 
 export function parseDriverSaleCreateInput(body: unknown): DriverSaleCreateInput {
   const input = readObject(body);
-  allowFields(input, ["businessDate", "driverId", "idempotencyKey", "items"], "dispatch");
+  allowFields(input, ["businessDate", "driverId", "areaId", "idempotencyKey", "items"], "dispatch");
 
   if (!isValidBusinessDate(input.businessDate)) {
     throw invalidInput("Enter a valid dispatch date.");
   }
   const driverId = readObjectId(input.driverId, "driverId");
+  const areaId = readObjectId(input.areaId, "areaId");
 
   if (
     typeof input.idempotencyKey !== "string" ||
@@ -305,7 +309,7 @@ export function parseDriverSaleCreateInput(body: unknown): DriverSaleCreateInput
     return { productId, dispatchedQuantity, saleUnitPriceMinor };
   });
 
-  return { businessDate: input.businessDate, driverId, idempotencyKey, items };
+  return { businessDate: input.businessDate, driverId, areaId, idempotencyKey, items };
 }
 
 export function parseDriverSaleSettleInput(body: unknown): DriverSaleSettleInput {
@@ -337,13 +341,14 @@ export function parseDriverSaleSettleInput(body: unknown): DriverSaleSettleInput
 
 export function parseDriverSaleEditInput(body: unknown): DriverSaleEditInput {
   const input = readObject(body);
-  allowFields(input, ["version", "businessDate", "driverId", "reason", "items"], "dispatch edit");
+  allowFields(input, ["version", "businessDate", "driverId", "areaId", "reason", "items"], "dispatch edit");
 
   const version = readVersion(input.version);
   if (!isValidBusinessDate(input.businessDate)) {
     throw invalidInput("Enter a valid dispatch date.");
   }
   const driverId = input.driverId === undefined ? undefined : readObjectId(input.driverId, "driverId");
+  const areaId = input.areaId === undefined ? undefined : readObjectId(input.areaId, "areaId");
   const reason = readOptionalReason(input.reason);
 
   if (!Array.isArray(input.items) || !input.items.length) {
@@ -393,7 +398,7 @@ export function parseDriverSaleEditInput(body: unknown): DriverSaleEditInput {
       : { productId, dispatchedQuantity, saleUnitPriceMinor, returnedQuantity };
   });
 
-  return { version, businessDate: input.businessDate, driverId, reason, items };
+  return { version, businessDate: input.businessDate, driverId, areaId, reason, items };
 }
 
 export function parseDriverSaleCancelInput(body: unknown): DriverSaleCancelInput {
@@ -412,7 +417,7 @@ export function parseDriverSaleCancelInput(body: unknown): DriverSaleCancelInput
 
 export function parseDriverSaleListOptions(query: unknown): DriverSaleListOptions {
   const input = readObject(query, "Query parameters must be an object.");
-  allowFields(input, ["page", "limit", "driverId", "status", "businessDate"], "query");
+  allowFields(input, ["page", "limit", "driverId", "areaId", "status", "businessDate"], "query");
 
   const status = input.status === undefined ? "all" : input.status;
   if (status !== "all" && status !== "dispatched" && status !== "finalized" && status !== "cancelled") {
@@ -427,6 +432,7 @@ export function parseDriverSaleListOptions(query: unknown): DriverSaleListOption
   }
 
   const driverId = input.driverId === undefined ? undefined : readObjectId(input.driverId, "driverId");
+  const areaId = input.areaId === undefined ? undefined : readObjectId(input.areaId, "areaId");
   let businessDate: string | undefined;
   if (input.businessDate !== undefined) {
     if (!isValidBusinessDate(input.businessDate)) {
@@ -435,7 +441,7 @@ export function parseDriverSaleListOptions(query: unknown): DriverSaleListOption
     businessDate = input.businessDate;
   }
 
-  return { page, limit, driverId, status, businessDate };
+  return { page, limit, driverId, areaId, status, businessDate };
 }
 
 function sortedCreateLines(lines: readonly DriverSaleCreateLineInput[]) {
@@ -446,6 +452,7 @@ export function dispatchMatchesCreateInput(
   existing: {
     businessDate: string;
     driverId: string;
+    areaId?: string | null;
     items: readonly DriverSaleCreateLineInput[];
   },
   input: DriverSaleCreateInput,
@@ -453,6 +460,7 @@ export function dispatchMatchesCreateInput(
   if (
     existing.businessDate !== input.businessDate ||
     existing.driverId.toLowerCase() !== input.driverId ||
+    (existing.areaId?.toLowerCase() ?? null) !== input.areaId ||
     existing.items.length !== input.items.length
   ) {
     return false;

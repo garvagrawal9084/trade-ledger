@@ -3,6 +3,8 @@ import test from "node:test";
 import { Types } from "mongoose";
 import { createCollectionValidator } from "../src/models/collection-validator.ts";
 import {
+  Area,
+  AreaProduct,
   databaseModels,
   DriverSale,
   Payment,
@@ -12,6 +14,7 @@ import {
 
 const productId = new Types.ObjectId();
 const driverId = new Types.ObjectId();
+const areaId = new Types.ObjectId();
 
 const productDefaults = {
   name: "Test product",
@@ -194,10 +197,34 @@ test("payments reject duplicate invoice allocations and amounts exceeding the pa
   }
 });
 
+test("area product prices validate minor units and dispatches allow nullable area snapshots", async () => {
+  await new Area({ name: "Downtown" }).validate();
+  await new AreaProduct({ areaId, productId, salePriceMinor: 2500 }).validate();
+  await assert.rejects(
+    new AreaProduct({ areaId, productId, salePriceMinor: -1 }).validate(),
+    { name: "ValidationError" },
+  );
+
+  await new DriverSale({
+    ...dispatchDefaults,
+    areaId,
+    areaName: "Downtown",
+    status: "dispatched",
+    items: [dispatchLine],
+    grossTotalMinor: 60000,
+  }).validate();
+
+  const dsValidator = createCollectionValidator(DriverSale.schema).$jsonSchema;
+  assert.ok(!dsValidator.required?.includes("areaId"));
+  assert.ok(!dsValidator.required?.includes("areaName"));
+  assert.deepEqual(dsValidator.properties?.areaId, { bsonType: ["objectId", "null"] });
+  assert.deepEqual(dsValidator.properties?.areaName, { bsonType: ["string", "null"] });
+});
+
 test("database schemas and unique transaction indexes are defined", () => {
   assert.deepEqual(
     databaseModels.map((model) => model.collection.name).sort(),
-    ["auditLogs", "counters", "driverSales", "drivers", "payments", "products", "purchaseCredits", "purchases", "supplierCreditBalances", "supplierProducts", "suppliers"],
+    ["areaProducts", "areas", "auditLogs", "counters", "driverSales", "drivers", "payments", "products", "purchaseCredits", "purchases", "supplierCreditBalances", "supplierProducts", "suppliers"],
   );
 
   for (const [model, reference] of [

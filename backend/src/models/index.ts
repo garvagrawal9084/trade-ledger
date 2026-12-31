@@ -1,3 +1,5 @@
+import { Area } from "./area.ts";
+import { AreaProduct } from "./area-product.ts";
 import { AuditLog } from "./audit-log.ts";
 import { Counter } from "./counter.ts";
 import { Driver } from "./driver.ts";
@@ -9,7 +11,7 @@ import { Supplier } from "./supplier.ts";
 import { SupplierProduct } from "./supplier-product.ts";
 import { PurchaseCredit, SupplierCreditBalance } from "./supplier-credit.ts";
 
-export { AuditLog, Counter, Driver, DriverSale, Payment, Product, Purchase, Supplier, SupplierProduct, PurchaseCredit, SupplierCreditBalance };
+export { Area, AreaProduct, AuditLog, Counter, Driver, DriverSale, Payment, Product, Purchase, Supplier, SupplierProduct, PurchaseCredit, SupplierCreditBalance };
 
 export const databaseModels = [
   Product,
@@ -17,6 +19,8 @@ export const databaseModels = [
   SupplierProduct,
   SupplierCreditBalance,
   PurchaseCredit,
+  Area,
+  AreaProduct,
   Driver,
   Purchase,
   Payment,

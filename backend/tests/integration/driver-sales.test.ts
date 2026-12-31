@@ -72,9 +72,11 @@ async function request(path: string, method = "GET", body?: unknown) {
   return { status: response.status, body: await response.json(), headers: response.headers };
 }
 
-test("driver dispatches support idempotency, edit while open and finalized, settlement, cancellation and audit logs", async () => {
+test("driver dispatches support areas, idempotency, edit while open and finalized, settlement, cancellation and audit logs", async () => {
   const driverA = (await request("/drivers", "POST", { name: "Ramesh" })).body.data;
   const driverB = (await request("/drivers", "POST", { name: "Suresh" })).body.data;
+  const areaA = (await request("/areas", "POST", { name: "Downtown" })).body.data;
+  const areaB = (await request("/areas", "POST", { name: "North Zone" })).body.data;
   const whiteBread = (await request("/products", "POST", {
     name: "White Bread",
     unit: "pkt",
@@ -94,10 +96,34 @@ test("driver dispatches support idempotency, edit while open and finalized, sett
     defaultSalePriceMinor: 1500,
   })).body.data;
 
-  // Create initial dispatch for Ramesh.
+  // Configure area-specific selling prices and verify duplicate protection.
+  const downtownWhite = await request("/area-products", "POST", {
+    areaId: areaA.id,
+    productId: whiteBread.id,
+    salePriceMinor: 2000,
+  });
+  assert.equal(downtownWhite.status, 201, JSON.stringify(downtownWhite.body));
+  assert.equal(
+    (await request("/area-products", "POST", {
+      areaId: areaA.id,
+      productId: whiteBread.id,
+      salePriceMinor: 2100,
+    })).status,
+    409,
+  );
+  const northWhite = await request("/area-products", "POST", {
+    areaId: areaB.id,
+    productId: whiteBread.id,
+    salePriceMinor: 2200,
+  });
+  assert.equal(northWhite.status, 201);
+  assert.equal((await request(`/area-products?areaId=${areaB.id}&status=active`)).body.data[0].salePriceMinor, 2200);
+
+  // Create initial dispatch for Ramesh in Downtown.
   const createPayload = {
     businessDate: "2026-12-30",
     driverId: driverA.id,
+    areaId: areaA.id,
     idempotencyKey: "dsp-ramesh-1",
     items: [
       { productId: whiteBread.id, dispatchedQuantity: "50", saleUnitPriceMinor: 2000 },
@@ -107,11 +133,20 @@ test("driver dispatches support idempotency, edit while open and finalized, sett
   assert.equal(createRes.status, 201, JSON.stringify(createRes.body));
   const created = createRes.body.data;
   assert.equal(created.dispatchNumber, "DSP-000001");
+  assert.equal(created.areaId, areaA.id);
+  assert.equal(created.areaName, "Downtown");
   assert.equal(created.status, "dispatched");
   assert.equal(created.grossTotalMinor, 100000);
   assert.equal(created.returnTotalMinor, null);
   assert.equal(created.netSalesTotalMinor, null);
   assert.equal(created.items[0].returnedQuantity, null);
+
+  // Changing area price later does not rewrite saved dispatch snapshot.
+  assert.equal(
+    (await request(`/area-products/${downtownWhite.body.data.id}`, "PATCH", { salePriceMinor: 2500 })).status,
+    200,
+  );
+  assert.equal((await request(`/driver-sales/${created.id}`)).body.data.items[0].saleUnitPriceMinor, 2000);
 
   // Idempotent retry returns the same dispatch without duplicating.
   const retryRes = await request("/driver-sales", "POST", createPayload);
@@ -145,6 +180,7 @@ test("driver dispatches support idempotency, edit while open and finalized, sett
   const secondPayload = {
     businessDate: "2026-12-30",
     driverId: driverA.id,
+    areaId: areaA.id,
     idempotencyKey: "dsp-ramesh-2",
     items: [
       { productId: whiteBread.id, dispatchedQuantity: "40", saleUnitPriceMinor: 2000 },
@@ -153,11 +189,12 @@ test("driver dispatches support idempotency, edit while open and finalized, sett
   const second = (await request("/driver-sales", "POST", secondPayload)).body.data;
   assert.equal(second.dispatchNumber, "DSP-000002");
 
-  // Edit open dispatch: adjust quantity, add Brown Bread, change driver to Suresh.
+  // Edit open dispatch: adjust quantity, add Brown Bread, change driver to Suresh and area to North Zone.
   const editOpenRes = await request(`/driver-sales/${second.id}`, "PATCH", {
     version: second.version,
     businessDate: "2026-12-30",
     driverId: driverB.id,
+    areaId: areaB.id,
     items: [
       { productId: whiteBread.id, dispatchedQuantity: "60", saleUnitPriceMinor: 2100 },
       { productId: brownBread.id, dispatchedQuantity: "20", saleUnitPriceMinor: 3000 },
@@ -168,6 +205,8 @@ test("driver dispatches support idempotency, edit while open and finalized, sett
   assert.equal(editedOpen.status, "dispatched");
   assert.equal(editedOpen.driverId, driverB.id);
   assert.equal(editedOpen.driverName, "Suresh");
+  assert.equal(editedOpen.areaId, areaB.id);
+  assert.equal(editedOpen.areaName, "North Zone");
   assert.equal(editedOpen.grossTotalMinor, 60 * 2100 + 20 * 3000);
   assert.ok(editedOpen.version > second.version);
   assert.equal(editedOpen.auditLogs.length, 1);
@@ -206,8 +245,9 @@ test("driver dispatches support idempotency, edit while open and finalized, sett
   assert.equal(settled.items[0].soldQuantity, "50");
   assert.equal(settled.items[1].soldQuantity, "18");
 
-  // Rename product and deactivate driver & product; historical invoice stays editable & intact.
+  // Rename product and deactivate driver, area & product; historical invoice stays editable & intact.
   assert.equal((await request(`/drivers/${driverB.id}`, "PATCH", { name: "Suresh Kumar", active: false })).status, 200);
+  assert.equal((await request(`/areas/${areaB.id}`, "PATCH", { name: "North Sector", active: false })).status, 200);
   assert.equal((await request(`/products/${brownBread.id}`, "PATCH", { name: "Whole Wheat", active: false })).status, 200);
 
   // Editing finalized invoice requires a reason.
@@ -223,11 +263,12 @@ test("driver dispatches support idempotency, edit while open and finalized, sett
     400,
   );
 
-  // Edit finalized invoice: change return count, keep deactivated driver & brown bread snapshots, add active Pav.
+  // Edit finalized invoice: change return count, keep deactivated driver, area & brown bread snapshots, add active Pav.
   const editFinalRes = await request(`/driver-sales/${second.id}`, "PATCH", {
     version: settled.version,
     businessDate: "2026-12-30",
     driverId: driverB.id,
+    areaId: areaB.id,
     reason: "Recounted returned bread at depot",
     items: [
       { productId: whiteBread.id, dispatchedQuantity: "60", returnedQuantity: "8", saleUnitPriceMinor: 2100 },
@@ -238,6 +279,7 @@ test("driver dispatches support idempotency, edit while open and finalized, sett
   assert.equal(editFinalRes.status, 200, JSON.stringify(editFinalRes.body));
   const editedFinal = editFinalRes.body.data;
   assert.equal(editedFinal.driverName, "Suresh");
+  assert.equal(editedFinal.areaName, "North Zone");
   assert.equal(editedFinal.items[1].productName, "Brown Bread");
   assert.equal(editedFinal.items[2].productName, "Pav");
   assert.equal(editedFinal.netSalesTotalMinor, 52 * 2100 + 18 * 3000 + 10 * 1500);
@@ -275,5 +317,7 @@ test("driver dispatches support idempotency, edit while open and finalized, sett
   assert.equal((await request("/driver-sales?status=finalized")).body.pagination.total, 1);
   assert.equal((await request("/driver-sales?status=cancelled")).body.pagination.total, 1);
   assert.equal((await request(`/driver-sales?driverId=${driverA.id}`)).body.pagination.total, 1);
+  assert.equal((await request(`/driver-sales?areaId=${areaA.id}`)).body.pagination.total, 1);
+  assert.equal((await request(`/driver-sales?areaId=${areaB.id}`)).body.pagination.total, 1);
   assert.equal((await request(`/driver-sales/${new Types.ObjectId()}`)).status, 404);
 });

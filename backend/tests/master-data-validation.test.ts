@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  parseAreaProductInput,
+  parseAreaProductListOptions,
   parseDirectoryInput,
   parseListOptions,
   parseProductInput,
@@ -55,4 +57,26 @@ test("list query and record identifiers reject malformed values", () => {
   }
   assert.throws(() => parseRecordId("invalid"), { name: "ApiError" });
   assert.equal(parseRecordId("507f1f77bcf86cd799439011"), "507f1f77bcf86cd799439011");
+});
+
+test("area product pricing validation enforces IDs, nonnegative sale price and filters", () => {
+  const areaId = "507f1f77bcf86cd799439011";
+  const productId = "507f1f77bcf86cd799439012";
+  assert.deepEqual(
+    parseAreaProductInput({ areaId, productId, salePriceMinor: 2200, active: true }, "create"),
+    { areaId, productId, salePriceMinor: 2200, active: true },
+  );
+  assert.deepEqual(parseAreaProductInput({ salePriceMinor: 2400 }, "update"), { salePriceMinor: 2400 });
+  for (const invalid of [
+    { areaId, productId, salePriceMinor: -1 },
+    { areaId, productId, salePriceMinor: 22.5 },
+    { areaId: "bad", productId, salePriceMinor: 2200 },
+    { areaId, productId, salePriceMinor: 2200, extra: 1 },
+  ]) {
+    assert.throws(() => parseAreaProductInput(invalid, "create"), { name: "ApiError" });
+  }
+  assert.throws(() => parseAreaProductInput({ areaId }, "update"), { name: "ApiError" });
+  assert.deepEqual(parseAreaProductListOptions({ areaId, status: "active", page: "1", limit: "50" }), {
+    search: "", status: "active", page: 1, limit: 50, areaId,
+  });
 });

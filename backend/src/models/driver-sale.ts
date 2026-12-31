@@ -70,6 +70,8 @@ const driverSaleSchema = new Schema(
     idempotencyKey: idempotencyKeyField,
     driverId: { type: Schema.Types.ObjectId, ref: "Driver", required: true },
     driverName: nameField,
+    areaId: { type: Schema.Types.ObjectId, ref: "Area", default: null },
+    areaName: { type: String, trim: true, default: null },
     currency: currencyField,
     items: { type: [driverSaleLineSchema], required: true, default: [] },
     grossTotalMinor: pendingMoneyField,
@@ -135,6 +137,7 @@ driverSaleSchema.index({ dispatchNumber: 1 }, { unique: true });
 driverSaleSchema.index({ idempotencyKey: 1 }, { unique: true });
 driverSaleSchema.index({ businessDate: 1, status: 1 });
 driverSaleSchema.index({ driverId: 1, businessDate: 1 });
+driverSaleSchema.index({ areaId: 1, businessDate: 1 });
 driverSaleSchema.index({ "items.productId": 1, businessDate: 1 });
 
 export const DriverSale = model("DriverSale", driverSaleSchema, "driverSales");

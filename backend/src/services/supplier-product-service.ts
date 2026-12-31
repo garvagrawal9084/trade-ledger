@@ -12,7 +12,7 @@ type JoinedTerm = {
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
-  product: { name: string; unit?: string | null; currency: string; active: boolean };
+  product: { name: string; unit?: string | null; piecesPerCrate?: number | null; currency: string; active: boolean };
   supplier: { name: string; active: boolean };
 };
 
@@ -29,7 +29,7 @@ function serialize(term: JoinedTerm) {
     supplierId: term.supplierId.toHexString(), supplierName: term.supplier.name,
     productId: term.productId.toHexString(), productName: term.product.name,
     productActive: term.product.active, supplierActive: term.supplier.active,
-    unit: term.product.unit ?? null, currency: term.product.currency,
+    unit: term.product.unit ?? null, piecesPerCrate: term.product.piecesPerCrate ?? null, currency: term.product.currency,
     purchasePriceMinor: term.purchasePriceMinor,
     less: { type: term.less.type, percentage: term.less.percentage?.toString() ?? null, amountMinor: term.less.amountMinor ?? null },
     active: term.active, createdAt: term.createdAt.toISOString(), updatedAt: term.updatedAt.toISOString(),
