@@ -1,15 +1,19 @@
-import { Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
-import { RefreshControl, ScrollView, Text, View } from "react-native";
+import { Link, router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { SymbolView } from "expo-symbols";
+import { useCallback, useState } from "react";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ActionButton } from "@/components/ui/action-button";
+import { DocumentHero } from "@/components/ui/document-hero";
 import { StatePanel } from "@/components/ui/state-panel";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { SummaryCard, SummaryRow } from "@/components/ui/summary-card";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import { getPurchase } from "@/features/purchases/purchase-api";
 import { errorMessage } from "@/services/api";
+import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
-
-const tabular = { fontVariant: ["tabular-nums"] as ("tabular-nums")[] };
 
 function hasPositiveValue(value: string) {
   const trimmed = value.trim();
@@ -21,31 +25,6 @@ function statusLabel(status: string) {
   return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
 }
 
-function SummaryRow({
-  label,
-  value,
-  tone = "default",
-}: {
-  label: string;
-  value: string;
-  tone?: "default" | "accent" | "muted";
-}) {
-  const valueClass =
-    tone === "accent"
-      ? "font-semibold text-accent dark:text-accent-dark"
-      : tone === "muted"
-        ? "font-medium text-muted dark:text-muted-dark"
-        : "font-semibold text-ink dark:text-ink-dark";
-  return (
-    <View className="flex-row items-center justify-between gap-4">
-      <Text className="flex-1 text-sm text-muted dark:text-muted-dark">{label}</Text>
-      <Text className={`text-sm ${valueClass}`} style={tabular}>
-        {value}
-      </Text>
-    </View>
-  );
-}
-
 export default function SavedPurchase() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
@@ -53,30 +32,33 @@ export default function SavedPurchase() {
   const [result, setResult] = useState<Awaited<ReturnType<typeof getPurchase>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [reload, setReload] = useState(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    getPurchase(id, controller.signal)
+  const loadPurchase = useCallback((signal?: AbortSignal) => {
+    getPurchase(id, signal)
       .then(value => {
-        if (!controller.signal.aborted) {
+        if (!signal?.aborted) {
           setResult(value);
           setError(null);
           setRefreshing(false);
         }
       })
       .catch(failure => {
-        if (!controller.signal.aborted) {
+        if (!signal?.aborted) {
           setError(errorMessage(failure));
           setRefreshing(false);
         }
       });
+  }, [id]);
+
+  useFocusEffect(useCallback(() => {
+    const controller = new AbortController();
+    loadPurchase(controller.signal);
     return () => controller.abort();
-  }, [id, reload]);
+  }, [loadPurchase]));
 
   function refresh() {
     setRefreshing(true);
-    setReload(value => value + 1);
+    loadPurchase();
   }
 
   if (!result) {
@@ -100,7 +82,7 @@ export default function SavedPurchase() {
       <Stack.Screen options={{ title: displayNumber }} />
       <ScrollView
         className="flex-1 bg-canvas dark:bg-canvas-dark"
-        contentContainerClassName="w-full max-w-2xl self-center gap-5 px-5 pt-4"
+        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 16 }}
         contentInsetAdjustmentBehavior="automatic"
         refreshControl={
@@ -108,79 +90,44 @@ export default function SavedPurchase() {
         }
       >
         {error ? (
-          <View className="rounded-xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark">
+          <View
+            className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+            style={{ borderCurve: "continuous" }}
+          >
             <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
               {error}
             </Text>
           </View>
         ) : null}
 
-        {/* Hero invoice header */}
-        <View
-          className="gap-5 rounded-3xl bg-hero p-5"
-          style={{ borderCurve: "continuous" }}
-        >
-          <View className="flex-row items-start justify-between gap-3">
-            <View className="min-w-0 flex-1 gap-1">
-              <Text className="text-xs font-semibold uppercase tracking-widest text-heromuted">
-                Purchase invoice
-              </Text>
-              <Text
-                selectable
-                className="text-2xl font-bold tracking-tight text-heroink"
-              >
-                {displayNumber}
-              </Text>
-              {result.supplierInvoiceNumber ? (
-                <Text selectable className="text-xs text-heromuted">
-                  System ref · {result.invoiceNumber}
-                </Text>
-              ) : null}
-            </View>
-            <View className="rounded-full bg-herosoft px-3 py-1.5">
-              <Text className="text-xs font-semibold text-heroink">
-                {statusLabel(result.status)}
-              </Text>
-            </View>
-          </View>
+        <DocumentHero
+          eyebrow="Purchase invoice"
+          title={displayNumber}
+          subtitle={result.supplierInvoiceNumber ? `System ref · ${result.invoiceNumber}` : undefined}
+          statusLabel={statusLabel(result.status)}
+          metricLabel="Total payable"
+          metricValue={result.payableMinor === null ? "Draft" : formatMoney(result.payableMinor)}
+          tone="cobalt"
+          meta={[
+            { label: "Date", value: formatBusinessDate(result.businessDate), tabular: true },
+            { label: "Suppliers", value: String(result.supplierCount), tabular: true },
+            { label: "Items", value: String(itemCount), tabular: true },
+          ]}
+        />
 
-          <View className="gap-1">
-            <Text className="text-xs font-medium text-heromuted">Total payable</Text>
-            <Text
-              className="text-[34px] font-bold tracking-tight text-heroink"
-              style={tabular}
-            >
-              {result.payableMinor === null ? "Draft" : formatMoney(result.payableMinor)}
-            </Text>
-          </View>
-
-          <View className="flex-row flex-wrap items-center gap-x-5 gap-y-2 border-t border-herosoft pt-4">
-            <View className="gap-0.5">
-              <Text className="text-[11px] uppercase tracking-wider text-heromuted">Date</Text>
-              <Text className="text-sm font-semibold text-heroink">
-                {formatBusinessDate(result.businessDate)}
-              </Text>
-            </View>
-            <View className="gap-0.5">
-              <Text className="text-[11px] uppercase tracking-wider text-heromuted">Suppliers</Text>
-              <Text className="text-sm font-semibold text-heroink" style={tabular}>
-                {result.supplierCount}
-              </Text>
-            </View>
-            <View className="gap-0.5">
-              <Text className="text-[11px] uppercase tracking-wider text-heromuted">Items</Text>
-              <Text className="text-sm font-semibold text-heroink" style={tabular}>
-                {itemCount}
-              </Text>
-            </View>
-          </View>
-        </View>
+        <ActionButton
+          label="Print / Save PDF"
+          subtle
+          icon={{ ios: "printer", android: "print", web: "print" }}
+          onPress={() => router.push({ pathname: "/purchases/print/[id]", params: { id: result.id } })}
+          testID="open-invoice-print"
+        />
 
         {/* Supplier line-item breakdowns */}
         <View className="gap-3">
           <Text
             accessibilityRole="header"
-            className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+            className="px-1 text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
           >
             Purchases by supplier
           </Text>
@@ -194,15 +141,15 @@ export default function SavedPurchase() {
               <View
                 key={supplier.supplierId ?? supplier.supplierName}
                 className="overflow-hidden rounded-2xl border border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
-                style={{ borderCurve: "continuous" }}
+                style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
               >
                 {/* Supplier header */}
-                <View className="flex-row items-center justify-between gap-3 border-b border-line bg-canvas px-4 py-3.5 dark:border-line-dark dark:bg-canvas-dark">
+                <View className="flex-row items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3 dark:border-line-dark dark:bg-surface-dark">
                   <View className="min-w-0 flex-1 gap-0.5">
                     <Text className="text-base font-bold text-ink dark:text-ink-dark">
                       {supplier.supplierName}
                     </Text>
-                    <Text className="text-xs text-muted dark:text-muted-dark">
+                    <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
                       {supplier.items.length} {supplier.items.length === 1 ? "item" : "items"}
                       {supplier.supplierInvoiceNumber &&
                       supplier.supplierInvoiceNumber !== result.supplierInvoiceNumber
@@ -213,7 +160,7 @@ export default function SavedPurchase() {
                   {supplier.payableMinor !== null ? (
                     <Text
                       className="text-base font-bold text-ink dark:text-ink-dark"
-                      style={tabular}
+                      style={tabularNums}
                     >
                       {formatMoney(supplier.payableMinor)}
                     </Text>
@@ -232,47 +179,29 @@ export default function SavedPurchase() {
                     return (
                       <View
                         key={item.productId}
-                        className={`flex-row items-start justify-between gap-3 py-3.5 ${
+                        className={`flex-row items-start justify-between gap-3 py-3 ${
                           index < supplier.items.length - 1
                             ? "border-b border-line dark:border-line-dark"
                             : ""
                         }`}
                       >
                         <View className="min-w-0 flex-1 gap-1">
-                          <Text className="text-[15px] font-semibold text-ink dark:text-ink-dark">
+                          <Text className="text-sm font-semibold text-ink dark:text-ink-dark">
                             {item.productName}
                           </Text>
-                          <Text className="text-xs text-muted dark:text-muted-dark" style={tabular}>
+                          <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
                             {item.quantity} {item.unit ?? "units"} × {formatMoney(item.unitPriceMinor)}
                           </Text>
                           {showChips ? (
-                            <View className="flex-row flex-wrap gap-1.5 pt-1">
+                            <View className="flex-row flex-wrap gap-2 pt-1">
                               {damaged ? (
-                                <View className="rounded-md bg-dangersoft px-2 py-0.5 dark:bg-dangersoft-dark">
-                                  <Text className="text-[11px] font-semibold text-danger dark:text-danger-dark">
-                                    Damage {item.damagedQuantity}
-                                  </Text>
-                                </View>
+                                <StatusBadge label={`Damage ${item.damagedQuantity}`} tone="danger" tabular />
                               ) : null}
                               {discounted ? (
-                                <View className="rounded-md bg-accentsoft px-2 py-0.5 dark:bg-accentsoft-dark">
-                                  <Text
-                                    className="text-[11px] font-semibold text-accent dark:text-accent-dark"
-                                    style={tabular}
-                                  >
-                                    LESS −{formatMoney(item.discountAmountMinor!)}
-                                  </Text>
-                                </View>
+                                <StatusBadge label={`LESS −${formatMoney(item.discountAmountMinor!)}`} tone="cobalt" tabular />
                               ) : null}
                               {credited ? (
-                                <View className="rounded-md bg-accentsoft px-2 py-0.5 dark:bg-accentsoft-dark">
-                                  <Text
-                                    className="text-[11px] font-semibold text-accent dark:text-accent-dark"
-                                    style={tabular}
-                                  >
-                                    Credit +{formatMoney(item.damageCreditMinor)}
-                                  </Text>
-                                </View>
+                                <StatusBadge label={`Credit +${formatMoney(item.damageCreditMinor)}`} tone="accent" tabular />
                               ) : null}
                             </View>
                           ) : null}
@@ -280,18 +209,15 @@ export default function SavedPurchase() {
 
                         <View className="items-end gap-0.5">
                           <Text
-                            className="text-[15px] font-semibold text-ink dark:text-ink-dark"
-                            style={tabular}
+                            className="text-sm font-bold text-ink dark:text-ink-dark"
+                            style={tabularNums}
                           >
                             {item.totalAmountMinor !== null
                               ? formatMoney(item.totalAmountMinor)
                               : "—"}
                           </Text>
                           {discounted ? (
-                            <Text
-                              className="text-[11px] text-muted dark:text-muted-dark"
-                              style={tabular}
-                            >
+                            <Text className="text-xs text-muted dark:text-muted-dark">
                               net of LESS
                             </Text>
                           ) : null}
@@ -302,7 +228,7 @@ export default function SavedPurchase() {
                 </View>
 
                 {/* Supplier subtotal footer */}
-                <View className="gap-2 border-t border-line bg-canvas px-4 py-3 dark:border-line-dark dark:bg-canvas-dark">
+                <View className="gap-2 border-t border-line bg-surface px-4 py-3 dark:border-line-dark dark:bg-surface-dark">
                   {hasCredits && supplier.netTotalMinor !== null ? (
                     <SummaryRow label="Subtotal" value={formatMoney(supplier.netTotalMinor)} />
                   ) : null}
@@ -337,69 +263,136 @@ export default function SavedPurchase() {
                     </Text>
                     <Text
                       className="text-base font-bold text-ink dark:text-ink-dark"
-                      style={tabular}
+                      style={tabularNums}
                     >
                       {supplier.payableMinor !== null
                         ? formatMoney(supplier.payableMinor)
                         : "—"}
                     </Text>
                   </View>
+                  {result.status === "finalized" && supplier.payableMinor !== null && supplier.outstandingMinor !== null ? (
+                    <>
+                      <SummaryRow label="Paid" value={formatMoney(supplier.paidMinor)} tone="muted" />
+                      <SummaryRow
+                        label="Balance due"
+                        value={supplier.outstandingMinor === 0 ? "Paid in full" : formatMoney(supplier.outstandingMinor)}
+                        tone={supplier.outstandingMinor === 0 ? "accent" : "warning"}
+                      />
+                      {supplier.supplierId && supplier.outstandingMinor > 0 ? (
+                        <View className="pt-2">
+                          <ActionButton
+                            label={`Record payment (${formatMoney(supplier.outstandingMinor)})`}
+                            secondary
+                            compact
+                            icon={{ ios: "banknote", android: "payments", web: "payments" }}
+                            onPress={() => router.push({
+                              pathname: "/purchases/payments/new",
+                              params: { supplierId: supplier.supplierId!, purchaseId: result.id },
+                            })}
+                          />
+                        </View>
+                      ) : null}
+                    </>
+                  ) : null}
                 </View>
               </View>
             );
           })}
         </View>
 
-        {/* Grand payment summary */}
-        <View
-          className="gap-3 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
-          style={{ borderCurve: "continuous" }}
+        <SummaryCard
+          title="Payment summary"
+          totalLabel="Total payable"
+          totalValue={result.payableMinor !== null ? formatMoney(result.payableMinor) : "Draft"}
+          footer={
+            result.status === "finalized" && result.payableMinor !== null && result.outstandingMinor !== null ? (
+              <>
+                <SummaryRow label="Total paid" value={formatMoney(result.paidMinor)} tone="muted" />
+                <SummaryRow
+                  label="Balance due"
+                  value={result.outstandingMinor === 0 ? "Paid in full" : formatMoney(result.outstandingMinor)}
+                  tone={result.outstandingMinor === 0 ? "accent" : "warning"}
+                />
+              </>
+            ) : undefined
+          }
         >
-          <Text
-            accessibilityRole="header"
-            className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+          {result.grossTotalMinor !== null ? (
+            <SummaryRow label="Gross purchase" value={formatMoney(result.grossTotalMinor)} />
+          ) : null}
+          {showDiscount ? (
+            <SummaryRow
+              label="Company LESS"
+              value={`−${formatMoney(result.discountTotalMinor!)}`}
+              tone="accent"
+            />
+          ) : null}
+          {result.netTotalMinor !== null ? (
+            <SummaryRow label="Invoice total" value={formatMoney(result.netTotalMinor)} />
+          ) : null}
+          {result.creditAppliedMinor > 0 ? (
+            <SummaryRow
+              label="Prior credit applied"
+              value={`−${formatMoney(result.creditAppliedMinor)}`}
+              tone="accent"
+            />
+          ) : null}
+          {result.creditEarnedMinor > 0 ? (
+            <SummaryRow
+              label="New damage credit earned"
+              value={`+${formatMoney(result.creditEarnedMinor)}`}
+              tone="accent"
+            />
+          ) : null}
+        </SummaryCard>
+
+        {result.payments.length > 0 ? (
+          <View
+            className="gap-3 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
+            style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
           >
-            Payment summary
-          </Text>
-          <View className="gap-2">
-            {result.grossTotalMinor !== null ? (
-              <SummaryRow label="Gross purchase" value={formatMoney(result.grossTotalMinor)} />
-            ) : null}
-            {showDiscount ? (
-              <SummaryRow
-                label="Company LESS"
-                value={`−${formatMoney(result.discountTotalMinor!)}`}
-                tone="accent"
-              />
-            ) : null}
-            {result.netTotalMinor !== null ? (
-              <SummaryRow label="Invoice total" value={formatMoney(result.netTotalMinor)} />
-            ) : null}
-            {result.creditAppliedMinor > 0 ? (
-              <SummaryRow
-                label="Prior credit applied"
-                value={`−${formatMoney(result.creditAppliedMinor)}`}
-                tone="accent"
-              />
-            ) : null}
-            {result.creditEarnedMinor > 0 ? (
-              <SummaryRow
-                label="New damage credit earned"
-                value={`+${formatMoney(result.creditEarnedMinor)}`}
-                tone="accent"
-              />
-            ) : null}
-          </View>
-          <View className="flex-row items-center justify-between gap-4 border-t border-line pt-3 dark:border-line-dark">
-            <Text className="text-base font-bold text-ink dark:text-ink-dark">Total payable</Text>
             <Text
-              className="text-xl font-bold text-accent dark:text-accent-dark"
-              style={tabular}
+              accessibilityRole="header"
+              className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
             >
-              {result.payableMinor !== null ? formatMoney(result.payableMinor) : "Draft"}
+              Payment receipts
             </Text>
+            {result.payments.map((payment, index) => (
+              <Link
+                key={payment.id}
+                href={{ pathname: "/purchases/payments/[id]", params: { id: payment.id } }}
+                asChild
+              >
+                <Pressable
+                  accessibilityRole="link"
+                  className={`flex-row items-center justify-between gap-3 active:opacity-75 ${
+                    index < result.payments.length - 1 ? "border-b border-line pb-3 dark:border-line-dark" : ""
+                  }`}
+                >
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <Text className="text-sm font-semibold text-ink dark:text-ink-dark">
+                      {payment.receiptNumber}
+                    </Text>
+                    <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                      {formatBusinessDate(payment.businessDate)}
+                      {payment.supplierName ? ` · ${payment.supplierName}` : ""}
+                    </Text>
+                  </View>
+                  <View className="flex-row items-center gap-2">
+                    <Text className="text-sm font-bold text-accent dark:text-accent-dark" style={tabularNums}>
+                      {formatMoney(payment.allocatedMinor)}
+                    </Text>
+                    <SymbolView
+                      name={{ ios: "chevron.right", android: "chevron_right", web: "chevron_right" }}
+                      size={14}
+                      tintColor={colors.muted}
+                    />
+                  </View>
+                </Pressable>
+              </Link>
+            ))}
           </View>
-        </View>
+        ) : null}
       </ScrollView>
     </>
   );

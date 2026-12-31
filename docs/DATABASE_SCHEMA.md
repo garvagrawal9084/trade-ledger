@@ -80,7 +80,7 @@ Damage cannot exceed the purchased quantity. Finalized purchases require confirm
 
 Each independent payment contains its own `businessDate`, unique `receiptNumber`, unique `idempotencyKey`, optional supplier link and name snapshot, `currency`, `amountMinor`, `allocations`, optional `reference` and `notes`, and `status` (`recorded` or `cancelled`).
 
-An allocation has a `purchaseId` and `amountMinor`. The model rejects duplicate invoice allocations within a payment and rejects allocations whose sum exceeds the payment amount. The agreed policy for outstanding balances, advance payments and unallocated payments will be implemented in the payment service.
+An allocation has a `purchaseId` and `amountMinor`. The model rejects duplicate invoice allocations within a payment and rejects allocations whose sum exceeds the payment amount. The payment service further enforces that every payment belongs to one supplier, supports partial and multi-invoice allocations, rejects overpayments and unallocated/advance amounts (`sum(allocations) === amountMinor`), and generates unique `PAY-000001`-style receipt numbers using `counters` (`paymentReceipt`). Cancelling a payment updates `status` to `cancelled` and writes an immutable `auditLogs` entry with the reason and previous snapshot; recorded payments are never deleted.
 
 ## `driverSales`
 

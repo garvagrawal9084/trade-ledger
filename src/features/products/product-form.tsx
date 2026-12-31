@@ -76,7 +76,7 @@ export function ProductForm({ id }: { id?: string }) {
         {numericDiscount ? <FormField label={values.discountMode === "percentage" ? "Discount percentage (%)" : "Discount amount (₹)"}
           placeholder="0.00" keyboardType="decimal-pad" editable={!editor.saving} value={values.discountValue}
           error={errors.discountValue} testID="discount-value" onChangeText={value => change("discountValue", value)} /> : null}
-        <Text className="text-sm leading-5 text-muted dark:text-muted-dark">Defaults are used for future purchases. Saved invoices retain their recorded prices and discounts.</Text>
+        <Text className="text-xs leading-4 text-muted dark:text-muted-dark">Defaults are used for future purchases. Saved invoices retain their recorded prices and discounts.</Text>
       </FormSection>
       <ActiveField active={values.active} onChange={value => change("active", value)} disabled={editor.saving} />
     </FormFrame>

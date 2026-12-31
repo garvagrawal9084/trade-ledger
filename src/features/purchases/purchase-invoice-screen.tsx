@@ -3,16 +3,31 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
+import { BottomActionBar } from "@/components/ui/bottom-action-bar";
+import { DocumentHero } from "@/components/ui/document-hero";
 import { FormField } from "@/components/ui/form-field";
 import { FormSection } from "@/components/ui/form-section";
+import { SummaryCard, SummaryRow } from "@/components/ui/summary-card";
 import type { MasterRecord } from "@/features/master-data/api";
 import { suppliersApi } from "@/features/suppliers/api";
 import { errorMessage } from "@/services/api";
+import { tabularNums } from "@/theme/tokens";
+import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
 import { BusinessDateField } from "./business-date-field";
 import { currentBusinessDate, formatBusinessDate } from "./business-date";
 import { CatalogPicker } from "./catalog-picker";
-import { createPurchaseLine, createSupplierDraft, emptyPurchaseDraft, parsePurchaseDiscount, purchaseTotals, supplierPurchaseTotals, validatePurchaseDraft, type PurchaseLineDraft, type SupplierPurchaseDraft } from "./draft";
+import {
+  createPurchaseLine,
+  createSupplierDraft,
+  emptyPurchaseDraft,
+  parsePurchaseDiscount,
+  purchaseTotals,
+  supplierPurchaseTotals,
+  validatePurchaseDraft,
+  type PurchaseLineDraft,
+  type SupplierPurchaseDraft,
+} from "./draft";
 import { PurchaseLineEditor } from "./purchase-line-editor";
 import { pricesForSupplier, readSupplierPrice, type SupplierPrice } from "./supplier-pricing-api";
 import { createPurchase, getCreditBalance } from "./purchase-api";
@@ -43,6 +58,7 @@ function discountLabel(line: PurchaseLineDraft) {
 
 export function PurchaseInvoiceScreen() {
   const insets = useSafeAreaInsets();
+  const colors = usePalette();
   const [initialDate] = useState(currentBusinessDate);
   const [draft, setDraft] = useState(() => emptyPurchaseDraft(initialDate));
   const [stage, setStage] = useState<Stage>("form");
@@ -63,6 +79,7 @@ export function PurchaseInvoiceScreen() {
   const creditControllers = useRef(new Map<string, AbortController>());
   const fetchedCreditReload = useRef(new Map<string, number>());
   const lastBalanceReload = useRef(balanceReload);
+
   useEffect(() => {
     const controllers = creditControllers.current;
     const fetched = fetchedCreditReload.current;
@@ -72,6 +89,7 @@ export function PurchaseInvoiceScreen() {
       fetched.clear();
     };
   }, []);
+
   useEffect(() => {
     const controllers = creditControllers.current;
     const fetched = fetchedCreditReload.current;
@@ -224,108 +242,186 @@ export function PurchaseInvoiceScreen() {
   }
 
   if (stage === "supplier") {
-    return <>
-      <Stack.Screen options={{ title: "Add supplier to invoice" }} />
-      <CatalogPicker key="suppliers" api={suppliersApi} singular="supplier" plural="suppliers" selectedIds={draft.suppliers.map(group => group.supplier.id)}
-        onSelect={selectSupplier} onClose={() => setStage("form")} onCreate={() => router.push("/purchases/suppliers/new")} />
-    </>;
+    return (
+      <>
+        <Stack.Screen options={{ title: "Add supplier to invoice" }} />
+        <CatalogPicker
+          key="suppliers"
+          api={suppliersApi}
+          singular="supplier"
+          plural="suppliers"
+          selectedIds={draft.suppliers.map(group => group.supplier.id)}
+          onSelect={selectSupplier}
+          onClose={() => setStage("form")}
+          onCreate={() => router.push("/purchases/suppliers/new")}
+        />
+      </>
+    );
   }
 
   if (stage === "products" && activeGroup) {
-    return <>
-      <Stack.Screen options={{ title: `${activeGroup.supplier.name} products` }} />
-      <CatalogPicker key={activeSupplierId} api={pricedProducts} singular="product" plural="products" selectedIds={activeGroup.lines.map(line => line.supplierPriceId)}
-        details={product => `${formatMoney(product.purchasePriceMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""}`}
-        selectionError={productSelectionError} multiple onSelect={addProduct} onClose={() => setStage("form")} onCreate={() => router.push({ pathname: "/purchases/supplier-pricing/[id]", params: { id: activeGroup.supplier.id } })} />
-    </>;
+    return (
+      <>
+        <Stack.Screen options={{ title: `${activeGroup.supplier.name} products` }} />
+        <CatalogPicker
+          key={activeSupplierId}
+          api={pricedProducts}
+          singular="product"
+          plural="products"
+          selectedIds={activeGroup.lines.map(line => line.supplierPriceId)}
+          details={product => `${formatMoney(product.purchasePriceMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""}`}
+          selectionError={productSelectionError}
+          multiple
+          onSelect={addProduct}
+          onClose={() => setStage("form")}
+          onCreate={() => router.push({ pathname: "/purchases/supplier-pricing/[id]", params: { id: activeGroup.supplier.id } })}
+        />
+      </>
+    );
   }
 
-  return (
-    <>
-      <Stack.Screen options={{ title: stage === "review" ? "Review purchase invoice" : stage === "saved" ? "Purchase saved" : "New purchase invoice" }} />
-      <ScrollView className="flex-1 bg-canvas dark:bg-canvas-dark" contentContainerClassName="w-full max-w-2xl self-center gap-6 px-5 pt-5"
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 12 }} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
-        {stage === "saved" && saved ? (
-          <>
-            <View className="gap-5 rounded-3xl bg-hero p-5" style={{ borderCurve: "continuous" }}>
-              <View className="flex-row items-start justify-between gap-3">
-                <View className="min-w-0 flex-1 gap-1">
-                  <Text className="text-xs font-semibold uppercase tracking-widest text-heromuted">Invoice saved</Text>
-                  <Text selectable className="text-2xl font-bold tracking-tight text-heroink">{saved.supplierInvoiceNumber ?? saved.invoiceNumber}</Text>
-                  {saved.supplierInvoiceNumber ? <Text selectable className="text-xs text-heromuted">System ref · {saved.invoiceNumber}</Text> : null}
+  if (stage === "saved" && saved) {
+    return (
+      <>
+        <Stack.Screen options={{ title: "Purchase saved" }} />
+        <ScrollView
+          className="flex-1 bg-canvas dark:bg-canvas-dark"
+          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pt-4"
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 16 }}
+          contentInsetAdjustmentBehavior="automatic"
+        >
+          <DocumentHero
+            eyebrow="Invoice finalized"
+            title={saved.supplierInvoiceNumber ?? saved.invoiceNumber}
+            subtitle={saved.supplierInvoiceNumber ? `System ref · ${saved.invoiceNumber}` : undefined}
+            statusLabel="Finalized"
+            metricLabel="Total payable"
+            metricValue={formatMoney(saved.payable)}
+            celebrate
+            meta={[
+              { label: "Date", value: formatBusinessDate(draft.businessDate), tabular: true },
+              { label: "Suppliers", value: String(saved.suppliers.length), tabular: true },
+              { label: "Items", value: String(productCount), tabular: true },
+            ]}
+          />
+
+          <View
+            className="overflow-hidden rounded-2xl border border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
+            style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
+          >
+            {saved.suppliers.map((supplier, index) => (
+              <View
+                key={supplier.supplierId ?? supplier.supplierName}
+                className={`flex-row items-center justify-between gap-3 px-4 py-4 ${
+                  index < saved.suppliers.length - 1 ? "border-b border-line dark:border-line-dark" : ""
+                }`}
+              >
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <Text className="text-base font-semibold text-ink dark:text-ink-dark">
+                    {supplier.supplierName}
+                  </Text>
+                  <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                    Remaining credit {formatMoney(supplier.creditBalanceMinor)}
+                  </Text>
                 </View>
-                <View className="rounded-full bg-herosoft px-3 py-1.5">
-                  <Text className="text-xs font-semibold text-heroink">Finalized</Text>
-                </View>
+                <Text className="text-base font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                  {formatMoney(supplier.payableMinor)}
+                </Text>
               </View>
-              <View className="gap-1">
-                <Text className="text-xs font-medium text-heromuted">Total payable</Text>
-                <Text className="text-[34px] font-bold tracking-tight text-heroink" style={{ fontVariant: ["tabular-nums"] }}>{formatMoney(saved.payable)}</Text>
-              </View>
-              <View className="flex-row flex-wrap gap-x-5 gap-y-2 border-t border-herosoft pt-4">
-                <View className="gap-0.5">
-                  <Text className="text-[11px] uppercase tracking-wider text-heromuted">Date</Text>
-                  <Text className="text-sm font-semibold text-heroink">{formatBusinessDate(draft.businessDate)}</Text>
-                </View>
-                <View className="gap-0.5">
-                  <Text className="text-[11px] uppercase tracking-wider text-heromuted">Suppliers</Text>
-                  <Text className="text-sm font-semibold text-heroink" style={{ fontVariant: ["tabular-nums"] }}>{saved.suppliers.length}</Text>
-                </View>
-                <View className="gap-0.5">
-                  <Text className="text-[11px] uppercase tracking-wider text-heromuted">Items</Text>
-                  <Text className="text-sm font-semibold text-heroink" style={{ fontVariant: ["tabular-nums"] }}>{productCount}</Text>
-                </View>
-              </View>
-            </View>
-            <View className="overflow-hidden rounded-2xl border border-line bg-panel dark:border-line-dark dark:bg-panel-dark" style={{ borderCurve: "continuous" }}>
-              {saved.suppliers.map((supplier, index) => (
-                <View key={supplier.supplierId ?? supplier.supplierName} className={`flex-row items-center justify-between gap-3 px-4 py-3.5 ${index < saved.suppliers.length - 1 ? "border-b border-line dark:border-line-dark" : ""}`}>
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <Text className="text-base font-semibold text-ink dark:text-ink-dark">{supplier.supplierName}</Text>
-                    <Text className="text-xs text-muted dark:text-muted-dark" style={{ fontVariant: ["tabular-nums"] }}>Remaining credit {formatMoney(supplier.creditBalanceMinor)}</Text>
-                  </View>
-                  <Text className="text-base font-bold text-ink dark:text-ink-dark" style={{ fontVariant: ["tabular-nums"] }}>{formatMoney(supplier.payableMinor)}</Text>
-                </View>
-              ))}
-            </View>
-            <ActionButton label="View saved invoice" secondary onPress={() => { disablePrevention(); router.replace({ pathname: "/purchases/invoice/[id]", params: { id: saved.id } }); }} />
-            <ActionButton label="Done" onPress={() => { disablePrevention(); router.replace("/"); }} />
-          </>
-        ) : stage === "review" ? (
-          <>
-            <View className="gap-4 rounded-3xl bg-hero p-5" style={{ borderCurve: "continuous" }}>
-              <View className="gap-1">
-                <Text className="text-xs font-semibold uppercase tracking-widest text-heromuted">Review invoice</Text>
-                <Text className="text-2xl font-bold tracking-tight text-heroink">{draft.invoiceNumber.trim() || formatBusinessDate(draft.businessDate)}</Text>
-                {draft.invoiceNumber.trim() ? <Text className="text-xs text-heromuted">{formatBusinessDate(draft.businessDate)}</Text> : null}
-              </View>
-              {totals ? (
-                <View className="gap-1">
-                  <Text className="text-xs font-medium text-heromuted">Total payable</Text>
-                  <Text className="text-[34px] font-bold tracking-tight text-heroink" style={{ fontVariant: ["tabular-nums"] }}>{formatMoney(totals.payable)}</Text>
-                </View>
-              ) : null}
-              <Text className="border-t border-herosoft pt-3 text-xs text-heromuted">{draft.suppliers.length} {draft.suppliers.length === 1 ? "supplier" : "suppliers"} · {productCount} {productCount === 1 ? "item" : "items"}</Text>
-            </View>
+            ))}
+          </View>
+
+          <View className="gap-3">
+            <ActionButton
+              label="Done"
+              onPress={() => { disablePrevention(); router.replace("/"); }}
+            />
+            <ActionButton
+              label="Print / Save PDF"
+              subtle
+              icon={{ ios: "printer", android: "print", web: "print" }}
+              onPress={() => router.push({ pathname: "/purchases/print/[id]", params: { id: saved.id } })}
+              testID="saved-invoice-print"
+            />
+            <ActionButton
+              label="View saved invoice"
+              secondary
+              onPress={() => { disablePrevention(); router.replace({ pathname: "/purchases/invoice/[id]", params: { id: saved.id } }); }}
+            />
+          </View>
+        </ScrollView>
+      </>
+    );
+  }
+
+  if (stage === "review") {
+    return (
+      <View className="flex-1 bg-canvas dark:bg-canvas-dark">
+        <Stack.Screen options={{ title: "Review purchase invoice" }} />
+        <ScrollView
+          className="flex-1"
+          contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4"
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+        >
+          <DocumentHero
+            eyebrow="Review invoice"
+            title={draft.invoiceNumber.trim() || formatBusinessDate(draft.businessDate)}
+            subtitle={draft.invoiceNumber.trim() ? formatBusinessDate(draft.businessDate) : undefined}
+            metricLabel={totals ? "Total payable" : undefined}
+            metricValue={totals ? formatMoney(totals.payable) : undefined}
+            tone="cobalt"
+            meta={[
+              { label: "Suppliers", value: String(draft.suppliers.length), tabular: true },
+              { label: "Items", value: String(productCount), tabular: true },
+            ]}
+          />
+
+          <View className="gap-3">
             {draft.suppliers.map(group => {
               const subtotal = groupTotals[group.supplier.id];
               return (
-                <View key={group.supplier.id} className="overflow-hidden rounded-2xl border border-line bg-panel dark:border-line-dark dark:bg-panel-dark" style={{ borderCurve: "continuous" }}>
-                  <View className="flex-row items-center justify-between gap-3 border-b border-line bg-canvas px-4 py-3.5 dark:border-line-dark dark:bg-canvas-dark">
-                    <Text className="min-w-0 flex-1 text-base font-bold text-ink dark:text-ink-dark">{group.supplier.name}</Text>
-                    {subtotal ? <Text className="text-base font-bold text-ink dark:text-ink-dark" style={{ fontVariant: ["tabular-nums"] }}>{formatMoney(subtotal.payable)}</Text> : null}
+                <View
+                  key={group.supplier.id}
+                  className="overflow-hidden rounded-2xl border border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
+                  style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
+                >
+                  <View className="flex-row items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3 dark:border-line-dark dark:bg-surface-dark">
+                    <Text className="min-w-0 flex-1 text-base font-bold text-ink dark:text-ink-dark">
+                      {group.supplier.name}
+                    </Text>
+                    {subtotal ? (
+                      <Text className="text-base font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                        {formatMoney(subtotal.payable)}
+                      </Text>
+                    ) : null}
                   </View>
                   <View className="px-4">
                     {group.lines.map((line, index) => {
                       const calculated = subtotal?.items.find(item => item.productId === line.productId);
                       return (
-                        <View key={line.productId} className={`flex-row items-start justify-between gap-3 py-3.5 ${index < group.lines.length - 1 ? "border-b border-line dark:border-line-dark" : ""}`}>
+                        <View
+                          key={line.productId}
+                          className={`flex-row items-start justify-between gap-3 py-3 ${
+                            index < group.lines.length - 1 ? "border-b border-line dark:border-line-dark" : ""
+                          }`}
+                        >
                           <View className="min-w-0 flex-1 gap-1">
-                            <Text className="text-[15px] font-semibold text-ink dark:text-ink-dark">{line.productName}</Text>
-                            <Text className="text-xs text-muted dark:text-muted-dark" style={{ fontVariant: ["tabular-nums"] }}>{line.quantity} {line.unit ?? "units"} × ₹{line.unitPrice}</Text>
-                            <Text className="text-xs text-muted dark:text-muted-dark">Damage: {line.damagedQuantity} · Credit: ₹{line.damageCredit} · LESS: {discountLabel(line)}</Text>
+                            <Text className="text-sm font-semibold text-ink dark:text-ink-dark">
+                              {line.productName}
+                            </Text>
+                            <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                              {line.quantity} {line.unit ?? "units"} × ₹{line.unitPrice}
+                            </Text>
+                            <Text className="text-xs text-muted dark:text-muted-dark">
+                              Damage: {line.damagedQuantity} · Credit: ₹{line.damageCredit} · LESS: {discountLabel(line)}
+                            </Text>
                           </View>
-                          {calculated ? <Text className="text-[15px] font-semibold text-ink dark:text-ink-dark" style={{ fontVariant: ["tabular-nums"] }}>{formatMoney(calculated.totalAmountMinor)}</Text> : null}
+                          {calculated ? (
+                            <Text className="text-sm font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                              {formatMoney(calculated.totalAmountMinor)}
+                            </Text>
+                          ) : null}
                         </View>
                       );
                     })}
@@ -333,115 +429,344 @@ export function PurchaseInvoiceScreen() {
                 </View>
               );
             })}
-            {totals ? <InvoiceTotals totals={totals} /> : null}
-            {saveError ? <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">{saveError}</Text> : null}
-            <ActionButton label={saving ? "Saving…" : "Save complete invoice"} onPress={() => void save()} busy={saving} disabled={!totals} testID="save-purchase" />
-            <ActionButton label="Continue editing" secondary disabled={saving} onPress={() => setStage("form")} />
-          </>
-        ) : (
-          <>
-            <FormSection title="Invoice details">
-              <BusinessDateField value={draft.businessDate} onChange={businessDate => setDraft(previous => ({ ...previous, businessDate }))} error={showErrors ? validation.businessDate : undefined} />
-              <FormField label="Invoice number" placeholder="Enter invoice number (optional)" hint="Single invoice number for all suppliers on this purchase."
-                value={draft.invoiceNumber} onChangeText={invoiceNumber => setDraft(previous => ({ ...previous, invoiceNumber }))}
-                autoCapitalize="characters" autoCorrect={false} testID="invoice-number" />
-            </FormSection>
-            <View className="gap-3">
-              <View className="flex-row items-center justify-between gap-3">
-                <Text className="text-lg font-semibold text-ink dark:text-ink-dark" accessibilityRole="header">Suppliers ({draft.suppliers.length})</Text>
-                <ActionButton label="Add supplier" compact onPress={() => setStage("supplier")} icon={addIcon} testID="choose-supplier" />
-              </View>
-              {!draft.suppliers.length ? <Text className="text-sm leading-5 text-muted dark:text-muted-dark">Add every supplier who delivered products for this invoice.</Text> : null}
-              {showErrors && validation.supplier ? <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">{validation.supplier}</Text> : null}
-              {draft.suppliers.map(group => {
-                const id = group.supplier.id;
-                const selected = id === activeSupplierId;
-                const subtotal = groupTotals[id];
-                return <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={`Edit ${group.supplier.name}`}
-                  testID={`edit-supplier-${id}`} onPress={() => setActiveSupplierId(id)}
-                  className={`flex-row items-center justify-between gap-3 rounded-xl border bg-panel px-4 py-3 dark:bg-panel-dark ${selected ? "border-accent dark:border-accent-dark" : "border-line dark:border-line-dark"}`}>
-                  <View className="min-w-0 flex-1 gap-1">
-                    <Text className="font-semibold text-ink dark:text-ink-dark">{group.supplier.name}</Text>
-                    <Text className="text-sm text-muted dark:text-muted-dark">{group.lines.length} {group.lines.length === 1 ? "product" : "products"}{subtotal ? ` · ${formatMoney(subtotal.payable)} payable` : ""}</Text>
-                    {showErrors && !subtotal ? <Text className="text-xs text-danger dark:text-danger-dark">Details incomplete</Text> : null}
-                  </View>
-                  <Text className="text-sm font-semibold text-accent dark:text-accent-dark">{selected ? "Editing" : "Edit"}</Text>
-                </Pressable>;
-              })}
+          </View>
+
+          {totals ? <InvoiceTotals totals={totals} /> : null}
+          {saveError ? (
+            <View
+              className="rounded-2xl border border-danger bg-dangersoft px-4 py-3 dark:border-danger-dark dark:bg-dangersoft-dark"
+              style={{ borderCurve: "continuous" }}
+            >
+              <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">
+                {saveError}
+              </Text>
             </View>
-            {activeGroup ? <>
-              <View className="flex-row items-center justify-between gap-3 border-t border-line pt-5 dark:border-line-dark">
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark">Editing supplier</Text>
-                  <Text className="text-lg font-semibold text-ink dark:text-ink-dark" accessibilityRole="header">{activeGroup.supplier.name}</Text>
+          ) : null}
+        </ScrollView>
+
+        <BottomActionBar>
+          <ActionButton
+            label={saving ? "Saving…" : "Save complete invoice"}
+            onPress={() => void save()}
+            busy={saving}
+            disabled={!totals}
+            testID="save-purchase"
+          />
+          <ActionButton
+            label="Continue editing"
+            secondary
+            compact
+            disabled={saving}
+            onPress={() => setStage("form")}
+          />
+        </BottomActionBar>
+      </View>
+    );
+  }
+
+  return (
+    <View className="flex-1 bg-canvas dark:bg-canvas-dark">
+      <Stack.Screen options={{ title: "New purchase invoice" }} />
+      <ScrollView
+        className="flex-1"
+        contentContainerClassName="w-full max-w-2xl self-center gap-6 px-4 pb-6 pt-4"
+        contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+      >
+        <FormSection title="Invoice details">
+          <BusinessDateField
+            value={draft.businessDate}
+            onChange={businessDate => setDraft(previous => ({ ...previous, businessDate }))}
+            error={showErrors ? validation.businessDate : undefined}
+          />
+          <FormField
+            label="Invoice number"
+            placeholder="Enter invoice number (optional)"
+            hint="Single invoice number for all suppliers on this purchase."
+            value={draft.invoiceNumber}
+            onChangeText={invoiceNumber => setDraft(previous => ({ ...previous, invoiceNumber }))}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            testID="invoice-number"
+          />
+        </FormSection>
+
+        <View className="gap-3">
+          <View className="flex-row items-center justify-between gap-3 px-1">
+            <Text
+              className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+              accessibilityRole="header"
+            >
+              Suppliers ({draft.suppliers.length})
+            </Text>
+            <ActionButton
+              label="Add supplier"
+              compact
+              subtle
+              onPress={() => setStage("supplier")}
+              icon={addIcon}
+              testID="choose-supplier"
+            />
+          </View>
+          {!draft.suppliers.length ? (
+            <View
+              className="rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
+              style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
+            >
+              <Text className="text-sm leading-5 text-muted dark:text-muted-dark">
+                Add every supplier who delivered products for this invoice.
+              </Text>
+            </View>
+          ) : null}
+          {showErrors && validation.supplier ? (
+            <Text accessibilityRole="alert" className="px-1 text-xs font-medium text-danger dark:text-danger-dark">
+              {validation.supplier}
+            </Text>
+          ) : null}
+          {draft.suppliers.map(group => {
+            const id = group.supplier.id;
+            const selected = id === activeSupplierId;
+            const subtotal = groupTotals[id];
+            return (
+              <Pressable
+                key={id}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                accessibilityLabel={`Edit ${group.supplier.name}`}
+                testID={`edit-supplier-${id}`}
+                onPress={() => setActiveSupplierId(id)}
+                className={`flex-row items-center justify-between gap-3 rounded-2xl border px-4 py-3 active:opacity-80 ${
+                  selected
+                    ? "border-accent bg-accenttint dark:border-accent-dark dark:bg-accenttint-dark"
+                    : "border-line bg-panel dark:border-line-dark dark:bg-panel-dark"
+                }`}
+                style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
+              >
+                <View className="min-w-0 flex-1 gap-1">
+                  <Text className="text-base font-semibold text-ink dark:text-ink-dark">
+                    {group.supplier.name}
+                  </Text>
+                  <Text className="text-xs text-muted dark:text-muted-dark" style={tabularNums}>
+                    {group.lines.length} {group.lines.length === 1 ? "product" : "products"}
+                    {subtotal ? ` · ${formatMoney(subtotal.payable)} payable` : ""}
+                  </Text>
+                  {showErrors && !subtotal ? (
+                    <Text className="text-xs font-medium text-danger dark:text-danger-dark">
+                      Details incomplete
+                    </Text>
+                  ) : null}
                 </View>
+                <Text className="text-xs font-semibold text-accent dark:text-accent-dark">
+                  {selected ? "Editing" : "Edit"}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {activeGroup ? (
+          <>
+            <View className="flex-row items-center justify-between gap-3 border-t border-line pt-6 dark:border-line-dark">
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark">
+                  Editing supplier
+                </Text>
+                <Text
+                  className="text-lg font-bold tracking-tight text-ink dark:text-ink-dark"
+                  accessibilityRole="header"
+                >
+                  {activeGroup.supplier.name}
+                </Text>
+              </View>
+              <ActionButton
+                label="Remove"
+                accessibilityLabel={`Remove ${activeGroup.supplier.name} from invoice`}
+                destructive
+                compact
+                icon={removeIcon}
+                onPress={() => removeSupplier(activeGroup)}
+                testID="remove-supplier"
+              />
+            </View>
+
+            <View className="gap-3">
+              <View className="flex-row items-center justify-between gap-3 px-1">
+                <Text
+                  className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+                  accessibilityRole="header"
+                >
+                  Products ({activeGroup.lines.length})
+                </Text>
                 <ActionButton
-                  label="Remove"
-                  accessibilityLabel={`Remove ${activeGroup.supplier.name} from invoice`}
-                  destructive
+                  label="Add products"
                   compact
-                  icon={removeIcon}
-                  onPress={() => removeSupplier(activeGroup)}
-                  testID="remove-supplier"
+                  subtle
+                  onPress={chooseProducts}
+                  icon={addIcon}
+                  testID="choose-products"
                 />
               </View>
-              <View className="gap-3">
-                <View className="flex-row items-center justify-between gap-3">
-                  <Text className="text-lg font-semibold text-ink dark:text-ink-dark" accessibilityRole="header">Products ({activeGroup.lines.length})</Text>
-                  <ActionButton label="Add products" compact onPress={chooseProducts} icon={addIcon} testID="choose-products" />
-                </View>
-                {showErrors && activeValidation?.products ? <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">{activeValidation.products}</Text> : null}
-                {activeGroup.lines.map(line => <PurchaseLineEditor key={`${activeGroup.supplier.id}-${line.productId}`} line={line}
+              {showErrors && activeValidation?.products ? (
+                <Text accessibilityRole="alert" className="px-1 text-xs font-medium text-danger dark:text-danger-dark">
+                  {activeValidation.products}
+                </Text>
+              ) : null}
+              {activeGroup.lines.map(line => (
+                <PurchaseLineEditor
+                  key={`${activeGroup.supplier.id}-${line.productId}`}
+                  line={line}
                   errors={showErrors ? activeValidation?.lines[line.productId] : undefined}
-                  onChange={changes => updateSupplier(activeGroup.supplier.id, group => ({ ...group, lines: group.lines.map(item => item.productId === line.productId ? { ...item, ...changes } : item) }))}
-                  onRemove={() => updateSupplier(activeGroup.supplier.id, group => ({ ...group, lines: group.lines.filter(item => item.productId !== line.productId) }))} />)}
-                {activeGroup.lines.length > 0 ? <ActionButton label="Add another product" secondary onPress={chooseProducts} icon={addIcon} testID="add-another-product" /> : null}
+                  onChange={changes =>
+                    updateSupplier(activeGroup.supplier.id, group => ({
+                      ...group,
+                      lines: group.lines.map(item =>
+                        item.productId === line.productId ? { ...item, ...changes } : item,
+                      ),
+                    }))
+                  }
+                  onRemove={() =>
+                    updateSupplier(activeGroup.supplier.id, group => ({
+                      ...group,
+                      lines: group.lines.filter(item => item.productId !== line.productId),
+                    }))
+                  }
+                />
+              ))}
+              {activeGroup.lines.length > 0 ? (
+                <ActionButton
+                  label="Add another product"
+                  secondary
+                  onPress={chooseProducts}
+                  icon={addIcon}
+                  testID="add-another-product"
+                />
+              ) : null}
+            </View>
+
+            <FormSection title="Supplier credit">
+              <View className="flex-row items-center justify-between gap-3">
+                <Text className="text-sm text-muted dark:text-muted-dark">Available prior credit</Text>
+                <Text className="text-base font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                  {activeCredit?.balance != null ? formatMoney(activeCredit.balance) : "Loading…"}
+                </Text>
               </View>
-              <FormSection title="Supplier credit">
-                <Text className="text-base font-semibold text-ink dark:text-ink-dark">Available prior credit: {activeCredit?.balance != null ? formatMoney(activeCredit.balance) : "Loading…"}</Text>
-                {activeCredit?.error ? <><Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">{activeCredit.error}</Text><ActionButton label="Retry balance" secondary onPress={() => setBalanceReload(value => value + 1)} /></> : null}
-                <FormField label="Credit to apply (₹)" value={activeGroup.creditApplied} keyboardType="decimal-pad" onChangeText={creditApplied => updateSupplier(activeGroup.supplier.id, group => ({ ...group, creditApplied }))} testID="credit-applied" />
-                {activeTotals ? <Text className="text-base font-semibold text-ink dark:text-ink-dark">Supplier payable {formatMoney(activeTotals.payable)}</Text> : null}
-                {showErrors && activeError ? <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">{activeError}</Text> : null}
-              </FormSection>
-              <ActionButton label="Add another supplier to invoice" secondary onPress={() => setStage("supplier")} icon={addIcon} testID="add-another-supplier" />
-            </> : null}
-            {totals ? <InvoiceTotals totals={totals} /> : null}
-            {showErrors && totalsError ? <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">{totalsError}</Text> : null}
-            {showErrors && !validation.valid ? <Text accessibilityRole="alert" className="text-sm text-danger dark:text-danger-dark">Complete the highlighted fields for all suppliers.</Text> : null}
-            {showErrors && validation.valid && !balancesLoaded ? <Text accessibilityRole="alert" className="text-sm text-muted dark:text-muted-dark">Wait for all supplier credit balances to load.</Text> : null}
-            <ActionButton label="Save complete invoice" onPress={() => void save()} testID="save-purchase" />
-            <ActionButton label="Review invoice" secondary onPress={review} testID="review-purchase" />
+              {activeCredit?.error ? (
+                <View className="gap-2">
+                  <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+                    {activeCredit.error}
+                  </Text>
+                  <ActionButton
+                    label="Retry balance"
+                    secondary
+                    compact
+                    onPress={() => setBalanceReload(value => value + 1)}
+                  />
+                </View>
+              ) : null}
+              <FormField
+                label="Credit to apply (₹)"
+                value={activeGroup.creditApplied}
+                keyboardType="decimal-pad"
+                onChangeText={creditApplied =>
+                  updateSupplier(activeGroup.supplier.id, group => ({ ...group, creditApplied }))
+                }
+                testID="credit-applied"
+              />
+              {activeTotals ? (
+                <View className="flex-row items-center justify-between border-t border-line pt-3 dark:border-line-dark">
+                  <Text className="text-sm font-semibold text-ink dark:text-ink-dark">Supplier payable</Text>
+                  <Text className="text-base font-bold text-accent dark:text-accent-dark" style={tabularNums}>
+                    {formatMoney(activeTotals.payable)}
+                  </Text>
+                </View>
+              ) : null}
+              {showErrors && activeError ? (
+                <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+                  {activeError}
+                </Text>
+              ) : null}
+            </FormSection>
+
+            <ActionButton
+              label="Add another supplier to invoice"
+              secondary
+              onPress={() => setStage("supplier")}
+              icon={addIcon}
+              testID="add-another-supplier"
+            />
           </>
-        )}
+        ) : null}
+
+        {totals ? <InvoiceTotals totals={totals} /> : null}
+        {showErrors && totalsError ? (
+          <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+            {totalsError}
+          </Text>
+        ) : null}
+        {showErrors && !validation.valid ? (
+          <Text accessibilityRole="alert" className="text-xs font-medium text-danger dark:text-danger-dark">
+            Complete the highlighted fields for all suppliers.
+          </Text>
+        ) : null}
+        {showErrors && validation.valid && !balancesLoaded ? (
+          <Text accessibilityRole="alert" className="text-xs text-muted dark:text-muted-dark">
+            Wait for all supplier credit balances to load.
+          </Text>
+        ) : null}
       </ScrollView>
-    </>
+
+      <BottomActionBar>
+        {totals ? (
+          <View className="flex-row items-center justify-between gap-3 px-1 pb-1">
+            <Text className="text-xs font-medium text-muted dark:text-muted-dark" style={tabularNums}>
+              {draft.suppliers.length} {draft.suppliers.length === 1 ? "supplier" : "suppliers"} · {productCount}{" "}
+              {productCount === 1 ? "item" : "items"}
+            </Text>
+            <Text className="text-lg font-bold tracking-tight text-accent dark:text-accent-dark" style={tabularNums}>
+              {formatMoney(totals.payable)}
+            </Text>
+          </View>
+        ) : null}
+        <View className="flex-row gap-3">
+          <ActionButton
+            label="Review"
+            secondary
+            onPress={review}
+            testID="review-purchase"
+          />
+          <ActionButton
+            label="Save complete invoice"
+            onPress={() => void save()}
+            testID="save-purchase"
+            style={{ flex: 1 }}
+          />
+        </View>
+      </BottomActionBar>
+    </View>
   );
 }
 
 function InvoiceTotals({ totals }: { totals: ReturnType<typeof purchaseTotals> }) {
-  const rows = [
-    ["Gross purchase", formatMoney(totals.gross), false],
-    ["Company LESS", totals.discount > 0 ? `−${formatMoney(totals.discount)}` : formatMoney(0), totals.discount > 0],
-    ["Invoice total", formatMoney(totals.net), false],
-    ["Prior credit applied", totals.applied > 0 ? `−${formatMoney(totals.applied)}` : formatMoney(0), totals.applied > 0],
-    ["New damage credit", totals.earned > 0 ? `+${formatMoney(totals.earned)}` : formatMoney(0), totals.earned > 0],
-  ] as const;
   return (
-    <View className="gap-3 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark" style={{ borderCurve: "continuous" }}>
-      <Text accessibilityRole="header" className="text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark">Payment summary</Text>
-      <View className="gap-2">
-        {rows.map(([label, value, highlight]) => (
-          <View key={label} className="flex-row items-center justify-between gap-3">
-            <Text className="flex-1 text-sm text-muted dark:text-muted-dark">{label}</Text>
-            <Text className={`text-sm font-semibold ${highlight ? "text-accent dark:text-accent-dark" : "text-ink dark:text-ink-dark"}`} style={{ fontVariant: ["tabular-nums"] }}>{value}</Text>
-          </View>
-        ))}
-      </View>
-      <View className="flex-row items-center justify-between border-t border-line pt-3 dark:border-line-dark">
-        <Text className="text-base font-bold text-ink dark:text-ink-dark">Total payable</Text>
-        <Text className="text-xl font-bold text-accent dark:text-accent-dark" style={{ fontVariant: ["tabular-nums"] }}>{formatMoney(totals.payable)}</Text>
-      </View>
-    </View>
+    <SummaryCard title="Payment summary" totalLabel="Total payable" totalValue={formatMoney(totals.payable)}>
+      <SummaryRow label="Gross purchase" value={formatMoney(totals.gross)} />
+      <SummaryRow
+        label="Company LESS"
+        value={totals.discount > 0 ? `−${formatMoney(totals.discount)}` : formatMoney(0)}
+        tone={totals.discount > 0 ? "accent" : "default"}
+      />
+      <SummaryRow label="Invoice total" value={formatMoney(totals.net)} />
+      <SummaryRow
+        label="Prior credit applied"
+        value={totals.applied > 0 ? `−${formatMoney(totals.applied)}` : formatMoney(0)}
+        tone={totals.applied > 0 ? "accent" : "default"}
+      />
+      <SummaryRow
+        label="New damage credit"
+        value={totals.earned > 0 ? `+${formatMoney(totals.earned)}` : formatMoney(0)}
+        tone={totals.earned > 0 ? "accent" : "default"}
+      />
+    </SummaryCard>
   );
 }

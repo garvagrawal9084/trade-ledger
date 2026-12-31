@@ -50,7 +50,14 @@ export function DirectoryForm({ api, id, singular, returnHref }: Props) {
           error={nameError} testID="record-name" onChangeText={value => { setNameError(undefined); editor.change("name", value); }} />
       </FormSection>
       <ActiveField active={values.active} onChange={value => editor.change("active", value)} disabled={editor.saving} />
-      {singular === "supplier" && id ? <ActionButton label="Manage supplier products & pricing" secondary onPress={() => router.push({ pathname: "/purchases/supplier-pricing/[id]", params: { id } })} /> : null}
+      {singular === "supplier" && id ? (
+        <ActionButton
+          label="Manage supplier products & pricing"
+          subtle
+          icon={{ ios: "shippingbox", android: "inventory_2", web: "inventory_2" }}
+          onPress={() => router.push({ pathname: "/purchases/supplier-pricing/[id]", params: { id } })}
+        />
+      ) : null}
     </FormFrame>
   );
 }

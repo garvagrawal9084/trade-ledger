@@ -103,6 +103,20 @@ export function validatePurchaseDraft(draft: PurchaseDraft) {
   return { valid, businessDate, supplier, suppliers };
 }
 
+export function previewPurchaseLine(line: PurchaseLineDraft) {
+  const quantity = parseQuantity(line.quantity);
+  const unitPriceMinor = parseMoneyMinor(line.unitPrice);
+  const less = parsePurchaseDiscount(line);
+  if (quantity === null || quantity === "0" || unitPriceMinor === null || !less) return null;
+  const errors = validatePurchaseLine(line);
+  if (errors.quantity || errors.unitPrice || errors.discountMode || errors.discountValue) return null;
+  try {
+    return calculatePurchaseLine(quantity, unitPriceMinor, less);
+  } catch {
+    return null;
+  }
+}
+
 export function supplierPurchaseTotals(draft: SupplierPurchaseDraft, availableCredit: number) {
   const items = draft.lines.map(line => {
     const quantity = parseQuantity(line.quantity);

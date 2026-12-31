@@ -1,4 +1,5 @@
 import { apiRequest, ApiError, readObject } from "@/services/api";
+import type { Discount } from "@/features/products/api";
 import type { PurchaseDraft, purchaseTotals } from "./draft";
 
 function readMinor(value: unknown) {
@@ -36,7 +37,19 @@ export function createPurchase(draft: PurchaseDraft, totals: ReturnType<typeof p
   } });
 }
 
-export type PurchaseSummary = { id: string; invoiceNumber: string; supplierInvoiceNumber: string | null; businessDate: string; supplierName: string; supplierCount: number; status: string; netTotalMinor: number | null; payableMinor: number | null };
+export type PurchaseSummary = {
+  id: string;
+  invoiceNumber: string;
+  supplierInvoiceNumber: string | null;
+  businessDate: string;
+  supplierName: string;
+  supplierCount: number;
+  status: string;
+  netTotalMinor: number | null;
+  payableMinor: number | null;
+  paidMinor: number;
+  outstandingMinor: number | null;
+};
 function readSummary(value: unknown): PurchaseSummary {
   const row = readObject(value);
   const { id, invoiceNumber, businessDate, supplierName, status } = row;
@@ -44,7 +57,10 @@ function readSummary(value: unknown): PurchaseSummary {
   const supplierCount = row.supplierCount === undefined ? 1 : row.supplierCount;
   if (typeof id !== "string" || typeof invoiceNumber !== "string" || typeof businessDate !== "string" || typeof supplierName !== "string" || typeof status !== "string" ||
     typeof supplierCount !== "number" || !Number.isSafeInteger(supplierCount) || supplierCount < 1) throw new ApiError("Invalid purchase record.", "INVALID_RESPONSE");
-  return { id, invoiceNumber, supplierInvoiceNumber, businessDate, supplierName, supplierCount, status, netTotalMinor: row.netTotalMinor === null ? null : readMinor(row.netTotalMinor), payableMinor: row.payableMinor === null ? null : readMinor(row.payableMinor) };
+  const payableMinor = row.payableMinor === null ? null : readMinor(row.payableMinor);
+  const paidMinor = row.paidMinor === undefined ? 0 : readMinor(row.paidMinor);
+  const outstandingMinor = row.outstandingMinor === undefined ? payableMinor : (row.outstandingMinor === null ? null : readMinor(row.outstandingMinor));
+  return { id, invoiceNumber, supplierInvoiceNumber, businessDate, supplierName, supplierCount, status, netTotalMinor: row.netTotalMinor === null ? null : readMinor(row.netTotalMinor), payableMinor, paidMinor, outstandingMinor };
 }
 
 export function listPurchases(page: number, signal?: AbortSignal) {
@@ -60,7 +76,43 @@ function readOptionalMinor(value: unknown) {
   return value === null || value === undefined ? null : readMinor(value);
 }
 
-function readItems(value: unknown) {
+function readOptionalDiscount(value: unknown): Discount | null {
+  if (value === null || value === undefined) return null;
+  const discount = readObject(value);
+  if (discount.type === "none") return { type: "none", percentage: null, amountMinor: null };
+  if (discount.type === "percentage" && typeof discount.percentage === "string") {
+    return { type: "percentage", percentage: discount.percentage, amountMinor: null };
+  }
+  if ((discount.type === "perUnit" || discount.type === "fixedLine") &&
+    typeof discount.amountMinor === "number" && Number.isSafeInteger(discount.amountMinor) && discount.amountMinor >= 0) {
+    return { type: discount.type, percentage: null, amountMinor: discount.amountMinor };
+  }
+  throw new ApiError("Invalid purchase discount returned.", "INVALID_RESPONSE");
+}
+
+function readOptionalDamageTreatment(value: unknown): "reportedOnly" | "credited" | null {
+  if (value === null || value === undefined) return null;
+  if (value === "reportedOnly" || value === "credited") return value;
+  throw new ApiError("Invalid damage treatment returned.", "INVALID_RESPONSE");
+}
+
+export type PurchaseLineDetail = {
+  productId: string;
+  productName: string;
+  unit: string | null;
+  quantity: string;
+  damagedQuantity: string;
+  unitPriceMinor: number;
+  less: Discount | null;
+  damageTreatment: "reportedOnly" | "credited" | null;
+  grossAmountMinor: number | null;
+  damageDeductionMinor: number | null;
+  discountAmountMinor: number | null;
+  totalAmountMinor: number | null;
+  damageCreditMinor: number;
+};
+
+function readItems(value: unknown): PurchaseLineDetail[] {
   if (!Array.isArray(value)) throw new ApiError("Invalid purchase items.", "INVALID_RESPONSE");
   return value.map(value => {
     const line = readObject(value);
@@ -72,6 +124,10 @@ function readItems(value: unknown) {
       quantity: line.quantity,
       damagedQuantity: line.damagedQuantity,
       unitPriceMinor: readMinor(line.unitPriceMinor),
+      less: readOptionalDiscount(line.less),
+      damageTreatment: readOptionalDamageTreatment(line.damageTreatment),
+      grossAmountMinor: readOptionalMinor(line.grossAmountMinor),
+      damageDeductionMinor: readOptionalMinor(line.damageDeductionMinor),
       discountAmountMinor: readOptionalMinor(line.discountAmountMinor),
       totalAmountMinor: readOptionalMinor(line.totalAmountMinor),
       damageCreditMinor: readMinor(line.damageCreditMinor),
@@ -79,33 +135,96 @@ function readItems(value: unknown) {
   });
 }
 
-function readSupplierGroup(value: unknown) {
+export type PurchaseSupplierDetail = {
+  supplierId: string | null;
+  supplierName: string;
+  supplierInvoiceNumber: string | null;
+  items: PurchaseLineDetail[];
+  netTotalMinor: number | null;
+  payableMinor: number | null;
+  paidMinor: number;
+  outstandingMinor: number | null;
+  creditEarnedMinor: number;
+  creditAppliedMinor: number;
+  creditBalanceMinor: number | null;
+};
+
+function readSupplierGroup(value: unknown): PurchaseSupplierDetail {
   const row = readObject(value);
+  const payableMinor = row.payableMinor === null ? null : readMinor(row.payableMinor);
+  const paidMinor = row.paidMinor === undefined ? 0 : readMinor(row.paidMinor);
+  const outstandingMinor = row.outstandingMinor === undefined ? payableMinor : (row.outstandingMinor === null ? null : readMinor(row.outstandingMinor));
   return { ...readSupplier(row), items: readItems(row.items),
-    netTotalMinor: row.netTotalMinor === null ? null : readMinor(row.netTotalMinor), payableMinor: row.payableMinor === null ? null : readMinor(row.payableMinor),
+    netTotalMinor: row.netTotalMinor === null ? null : readMinor(row.netTotalMinor), payableMinor, paidMinor, outstandingMinor,
     creditEarnedMinor: readMinor(row.creditEarnedMinor), creditAppliedMinor: readMinor(row.creditAppliedMinor),
     creditBalanceMinor: row.creditBalanceMinor === null ? null : readMinor(row.creditBalanceMinor) };
 }
 
-export function getPurchase(id: string, signal?: AbortSignal) {
+export type PurchasePaymentRef = {
+  id: string;
+  receiptNumber: string;
+  businessDate: string;
+  supplierId: string | null;
+  supplierName: string | null;
+  amountMinor: number;
+  allocatedMinor: number;
+};
+
+function readPurchasePayments(value: unknown): PurchasePaymentRef[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new ApiError("Invalid purchase payments.", "INVALID_RESPONSE");
+  return value.map(entry => {
+    const row = readObject(entry);
+    if (typeof row.id !== "string" || typeof row.receiptNumber !== "string" || typeof row.businessDate !== "string") {
+      throw new ApiError("Invalid purchase payment receipt.", "INVALID_RESPONSE");
+    }
+    return {
+      id: row.id,
+      receiptNumber: row.receiptNumber,
+      businessDate: row.businessDate,
+      supplierId: typeof row.supplierId === "string" ? row.supplierId : null,
+      supplierName: typeof row.supplierName === "string" ? row.supplierName : null,
+      amountMinor: readMinor(row.amountMinor),
+      allocatedMinor: readMinor(row.allocatedMinor),
+    };
+  });
+}
+
+export type PurchaseDetail = PurchaseSummary & {
+  currency: string;
+  grossTotalMinor: number | null;
+  damageTotalMinor: number | null;
+  discountTotalMinor: number | null;
+  creditEarnedMinor: number;
+  creditAppliedMinor: number;
+  suppliers: PurchaseSupplierDetail[];
+  payments: PurchasePaymentRef[];
+};
+
+export function getPurchase(id: string, signal?: AbortSignal): Promise<PurchaseDetail> {
   return apiRequest(`/purchases/${encodeURIComponent(id)}`, payload => {
     const row = readObject(readObject(payload).data);
     const summary = readSummary(row);
+    const currency = typeof row.currency === "string" && /^[A-Z]{3}$/.test(row.currency) ? row.currency : "INR";
     const creditEarnedMinor = readMinor(row.creditEarnedMinor);
     const creditAppliedMinor = readMinor(row.creditAppliedMinor);
     const suppliers = Array.isArray(row.suppliers) ? row.suppliers.map(readSupplierGroup) : [{
       supplierId: null, supplierName: summary.supplierName,
       supplierInvoiceNumber: typeof row.supplierInvoiceNumber === "string" ? row.supplierInvoiceNumber : null,
       items: readItems(row.items), netTotalMinor: summary.netTotalMinor, payableMinor: summary.payableMinor,
+      paidMinor: summary.paidMinor, outstandingMinor: summary.outstandingMinor,
       creditEarnedMinor, creditAppliedMinor, creditBalanceMinor: null,
     }];
     return {
       ...summary,
+      currency,
       grossTotalMinor: readOptionalMinor(row.grossTotalMinor),
+      damageTotalMinor: readOptionalMinor(row.damageTotalMinor),
       discountTotalMinor: readOptionalMinor(row.discountTotalMinor),
       creditEarnedMinor,
       creditAppliedMinor,
       suppliers,
+      payments: readPurchasePayments(row.payments),
     };
   }, { signal });
 }

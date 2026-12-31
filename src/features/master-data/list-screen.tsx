@@ -1,10 +1,14 @@
 import { router, type Href } from "expo-router";
-import { FlatList, Pressable, Text, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import type { ReactNode } from "react";
+import { FlatList, Pressable, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
+import { FormField } from "@/components/ui/form-field";
+import { IconTile } from "@/components/ui/icon-tile";
 import { StatePanel } from "@/components/ui/state-panel";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { tabularNums, tileGradients, type GradientPreset } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import type { MasterDataApi, MasterRecord, StatusFilter } from "./api";
 import { useMasterList } from "./use-master-list";
@@ -23,122 +27,218 @@ type Props<T extends MasterRecord, Input> = {
   editHref: (id: string) => Href;
   details?: (record: T) => ReactNode;
   recordIcon?: SymbolViewProps["name"];
+  tone?: GradientPreset;
 };
 
 export function MasterListScreen<T extends MasterRecord, Input>({
-  api, singular, plural, createHref, editHref, details, recordIcon,
+  api, singular, plural, createHref, editHref, details, recordIcon, tone = "emerald",
 }: Props<T, Input>) {
   const colors = usePalette();
   const insets = useSafeAreaInsets();
   const list = useMasterList(api);
   const results = list.state.kind === "ready" ? list.state.page : null;
   const filtered = !!list.search.trim() || list.status !== "all";
+  const count = results?.data.length ?? 0;
 
   return (
     <FlatList
       className="flex-1 bg-canvas dark:bg-canvas-dark"
-      contentContainerClassName="w-full max-w-3xl self-center px-5 pt-4"
-      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 8 }}
+      contentContainerClassName="w-full max-w-3xl self-center px-4 pt-4"
+      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 16 }}
       contentInsetAdjustmentBehavior="automatic"
       keyboardShouldPersistTaps="handled"
       data={results?.data ?? []}
-      keyExtractor={(record) => record.id}
+      keyExtractor={record => record.id}
       refreshing={list.refreshing && !!results}
       onRefresh={list.refresh}
       ListHeaderComponent={(
         <View className="gap-4 pb-4">
-          <View className="min-h-14 flex-row items-center gap-3 rounded-2xl border border-line bg-panel pl-4 pr-2 dark:border-line-dark dark:bg-panel-dark" style={{ borderCurve: "continuous" }}>
-            <SymbolView name={{ ios: "magnifyingglass", android: "search", web: "search" }} tintColor={colors.muted} size={20} />
-            <TextInput
-              className="min-h-14 flex-1 text-base text-ink dark:text-ink-dark"
+          <View
+            className="rounded-2xl bg-panel p-1 dark:bg-panel-dark"
+            style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
+          >
+            <FormField
               accessibilityLabel={`Search ${plural}`}
-              placeholder={`Search ${plural}`}
-              placeholderTextColor={colors.muted}
-              selectionColor={colors.accent}
+              placeholder={`Search ${plural}…`}
               autoCorrect={false}
               returnKeyType="search"
               value={list.search}
               onChangeText={list.setSearch}
+              leadingIcon={{ ios: "magnifyingglass", android: "search", web: "search" }}
+              clearable
+              onClear={() => list.setSearch("")}
               testID="search-records"
             />
-            {list.search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => list.setSearch("")} className="min-h-12 min-w-12 items-center justify-center active:opacity-60">
-              <SymbolView name={{ ios: "xmark.circle.fill", android: "cancel", web: "cancel" }} size={20} tintColor={colors.muted} />
-            </Pressable> : null}
           </View>
-          <View className="flex-row gap-1 rounded-2xl border border-line bg-panel p-1 dark:border-line-dark dark:bg-panel-dark" style={{ borderCurve: "continuous" }}>
+
+          <View
+            className="flex-row gap-1 rounded-2xl bg-surface p-1 dark:bg-surface-dark"
+            style={{ borderCurve: "continuous" }}
+          >
             {filters.map(filter => {
               const selected = list.status === filter.value;
               return (
-                <Pressable key={filter.value} accessibilityRole="button" accessibilityState={{ selected }}
-                  onPress={() => list.changeStatus(filter.value)} testID={`filter-${filter.value}`}
-                  className={`min-h-12 flex-1 items-center justify-center rounded-xl px-1 py-2 active:opacity-70 ${selected ? "bg-accentsoft dark:bg-accentsoft-dark" : ""}`}
-                  style={{ borderCurve: "continuous" }}>
-                  <Text className={`text-center text-sm font-semibold ${selected ? "text-accent dark:text-accent-dark" : "text-muted dark:text-muted-dark"}`}>{filter.label}</Text>
+                <Pressable
+                  key={filter.value}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => list.changeStatus(filter.value)}
+                  testID={`filter-${filter.value}`}
+                  className={`min-h-11 flex-1 items-center justify-center rounded-xl px-2 active:opacity-80 ${
+                    selected ? "bg-panel dark:bg-panel-dark" : ""
+                  }`}
+                  style={selected ? { borderCurve: "continuous", boxShadow: colors.shadows.pill } : { borderCurve: "continuous" }}
+                >
+                  <Text
+                    className={`text-sm font-semibold ${
+                      selected ? "text-ink dark:text-ink-dark" : "text-muted dark:text-muted-dark"
+                    }`}
+                  >
+                    {filter.label}
+                  </Text>
                 </Pressable>
               );
             })}
           </View>
-          <View className="flex-row flex-wrap items-center justify-between gap-3 pt-2">
+
+          <View className="flex-row flex-wrap items-center justify-between gap-3 px-1 pt-1">
             {results ? (
-              <Text className="flex-shrink text-base font-semibold text-ink dark:text-ink-dark" accessibilityLiveRegion="polite" style={{ fontVariant: ["tabular-nums"] }}>
+              <Text
+                className="flex-shrink text-xs font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
+                accessibilityLiveRegion="polite"
+                style={tabularNums}
+              >
                 {results.pagination.total} {results.pagination.total === 1 ? singular : plural}
               </Text>
-            ) : <View className="flex-1" />}
-            <ActionButton label={`Add ${singular}`} onPress={() => router.push(createHref)} compact
-              icon={{ ios: "plus", android: "add", web: "add" }} testID="add-record" />
+            ) : (
+              <View className="flex-1" />
+            )}
+            <ActionButton
+              label={`Add ${singular}`}
+              onPress={() => router.push(createHref)}
+              compact
+              icon={{ ios: "plus", android: "add", web: "add" }}
+              testID="add-record"
+            />
           </View>
-          {list.refreshError ? <View className="gap-2">
-            <Text accessibilityRole="alert" className="text-sm text-muted dark:text-muted-dark">Showing last loaded results. {list.refreshError}</Text>
-            <ActionButton label="Try again" secondary compact onPress={list.refresh} />
-          </View> : null}
+
+          {list.refreshError ? (
+            <View
+              className="gap-3 rounded-2xl border border-danger bg-dangersoft p-4 dark:border-danger-dark dark:bg-dangersoft-dark"
+              style={{ borderCurve: "continuous" }}
+            >
+              <Text accessibilityRole="alert" className="text-xs leading-4 text-danger dark:text-danger-dark">
+                Showing last loaded results. {list.refreshError}
+              </Text>
+              <ActionButton label="Try again" secondary compact onPress={list.refresh} />
+            </View>
+          ) : null}
         </View>
       )}
-      renderItem={({ item, index }) => (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Edit ${item.name}, ${item.active ? "active" : "inactive"}`}
-          onPress={() => router.push(editHref(item.id))}
-          className={`min-h-20 flex-row items-center gap-3 border-x border-b border-line bg-panel p-4 active:opacity-75 dark:border-line-dark dark:bg-panel-dark ${index === 0 ? "rounded-t-2xl border-t" : ""} ${index === (results?.data.length ?? 0) - 1 ? "rounded-b-2xl" : ""}`}
-          style={{ borderCurve: "continuous" }}
-        >
-          <View className="h-11 w-11 items-center justify-center rounded-xl bg-accentsoft dark:bg-accentsoft-dark" style={{ borderCurve: "continuous" }}>
+      renderItem={({ item, index }) => {
+        const isFirst = index === 0;
+        const isLast = index === count - 1;
+        return (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${item.name}, ${item.active ? "active" : "inactive"}`}
+            onPress={() => router.push(editHref(item.id))}
+            className={`min-h-20 flex-row items-center gap-3 border-x border-line bg-panel p-4 active:bg-surface dark:border-line-dark dark:bg-panel-dark dark:active:bg-surface-dark ${
+              isFirst ? "rounded-t-2xl border-t" : ""
+            } ${isLast ? "rounded-b-2xl border-b" : "border-b"}`}
+            style={{ borderCurve: "continuous", boxShadow: isLast ? colors.shadows.card : undefined }}
+          >
             {recordIcon ? (
-              <SymbolView name={recordIcon} size={22} tintColor={colors.accent} />
+              <IconTile icon={recordIcon} tone={tone} size="sm" />
             ) : (
-              <Text className="text-lg font-semibold text-accent dark:text-accent-dark" numberOfLines={1} maxFontSizeMultiplier={1.3}>{Array.from(item.name.trim())[0]?.toLocaleUpperCase()}</Text>
-            )}
-          </View>
-          <View className="min-w-0 flex-1 gap-2">
-            <View className="flex-row flex-wrap items-center gap-2">
-              <Text className="flex-shrink text-base font-semibold text-ink dark:text-ink-dark">{item.name}</Text>
-              <View className={`flex-row items-center gap-1.5 rounded-full px-2.5 py-1 ${item.active ? "bg-accentsoft dark:bg-accentsoft-dark" : "bg-canvas dark:bg-canvas-dark"}`}>
-                <View className={`h-1.5 w-1.5 rounded-full ${item.active ? "bg-accent dark:bg-accent-dark" : "bg-muted dark:bg-muted-dark"}`} />
-                <Text className={`text-xs font-medium ${item.active ? "text-accent dark:text-accent-dark" : "text-muted dark:text-muted-dark"}`}>
-                  {item.active ? "Active" : "Inactive"}
+              <View
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 12,
+                  borderCurve: "continuous",
+                  backgroundColor: tileGradients[tone].fallback,
+                  backgroundImage: tileGradients[tone].css,
+                  boxShadow: tileGradients[tone].shadow,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text
+                  className="text-base font-bold text-heroink"
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.3}
+                >
+                  {Array.from(item.name.trim())[0]?.toLocaleUpperCase()}
                 </Text>
               </View>
+            )}
+            <View className="min-w-0 flex-1 gap-1.5">
+              <View className="flex-row flex-wrap items-center gap-2">
+                <Text className="flex-shrink text-base font-semibold text-ink dark:text-ink-dark">
+                  {item.name}
+                </Text>
+                <StatusBadge
+                  label={item.active ? "Active" : "Inactive"}
+                  tone={item.active ? "accent" : "neutral"}
+                  dot
+                />
+              </View>
+              {details?.(item)}
             </View>
-            {details?.(item)}
+            <SymbolView
+              name={{ ios: "chevron.right", android: "chevron_right", web: "chevron_right" }}
+              tintColor={colors.muted}
+              size={14}
+            />
+          </Pressable>
+        );
+      }}
+      ListEmptyComponent={
+        list.state.kind === "loading" ? (
+          <StatePanel kind="loading" title={`Loading ${plural}…`} />
+        ) : list.state.kind === "error" ? (
+          <StatePanel
+            kind="error"
+            title={`Unable to load ${plural}`}
+            message={list.state.message}
+            actionLabel="Try again"
+            onAction={list.refresh}
+          />
+        ) : (
+          <StatePanel
+            title={filtered ? `No matching ${plural}` : `No ${plural} yet`}
+            message={filtered ? "Try another search or status filter." : `Add your first ${singular} to start managing your records.`}
+            icon={recordIcon}
+            tone={tone}
+            actionLabel={filtered ? "Clear filters" : `Add ${singular}`}
+            onAction={filtered ? list.resetFilters : () => router.push(createHref)}
+          />
+        )
+      }
+      ListFooterComponent={
+        results && results.pagination.totalPages > 1 ? (
+          <View className="mt-4 flex-row items-center justify-between gap-3">
+            <ActionButton
+              label="Previous"
+              secondary
+              compact
+              disabled={list.page === 1 || list.refreshing}
+              onPress={() => list.setPage(page => Math.max(1, page - 1))}
+            />
+            <Text className="flex-shrink text-center text-xs font-semibold text-muted dark:text-muted-dark" style={tabularNums}>
+              Page {list.page} of {results.pagination.totalPages}
+            </Text>
+            <ActionButton
+              label="Next"
+              secondary
+              compact
+              disabled={list.page >= results.pagination.totalPages || list.refreshing}
+              onPress={() => list.setPage(page => page + 1)}
+            />
           </View>
-          <SymbolView name={{ ios: "chevron.right", android: "chevron_right", web: "chevron_right" }} tintColor={colors.muted} size={18} />
-        </Pressable>
-      )}
-      ListEmptyComponent={list.state.kind === "loading" ? (
-        <StatePanel kind="loading" title={`Loading ${plural}…`} />
-      ) : list.state.kind === "error" ? (
-        <StatePanel kind="error" title={`Unable to load ${plural}`} message={list.state.message} actionLabel="Try again" onAction={list.refresh} />
-      ) : (
-        <StatePanel title={filtered ? `No matching ${plural}` : `No ${plural} yet`}
-          message={filtered ? "Try another search or status." : `Add your first ${singular} to start managing your records.`}
-          actionLabel={filtered ? "Clear filters" : undefined} onAction={filtered ? list.resetFilters : undefined} />
-      )}
-      ListFooterComponent={results && results.pagination.totalPages > 1 ? (
-        <View className="mt-5 flex-row items-center justify-between gap-2">
-          <ActionButton label="Previous" secondary disabled={list.page === 1 || list.refreshing} onPress={() => list.setPage(page => Math.max(1, page - 1))} />
-          <Text className="flex-shrink text-center text-sm text-muted dark:text-muted-dark">{list.page} / {results.pagination.totalPages}</Text>
-          <ActionButton label="Next" secondary disabled={list.page >= results.pagination.totalPages || list.refreshing} onPress={() => list.setPage(page => page + 1)} />
-        </View>
-      ) : undefined}
+        ) : undefined
+      }
     />
   );
 }

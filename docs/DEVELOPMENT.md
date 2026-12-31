@@ -165,3 +165,81 @@ The invoice draft is held in screen state. Each supplier has its own price and L
 The confirmed calculation applies LESS to the full delivered quantity, with nearest-paise half-up rounding. Damage credit is entered manually and is recorded separately from the current invoice amount. Existing supplier credit can be applied up to the prior balance and current net invoice amount. New damage credit becomes available when the invoice is saved and can be applied to any later invoice from the same supplier. The backend recalculates all amounts and atomically saves the invoice, credit movement, supplier balance and document number. A unique request ID prevents accidental duplicate saves and credits. Historical price, discount, quantity, and credit snapshots are retained independently of later catalog edits.
 
 The database initialization command creates three additional collections with strict validators and indexes. Existing product and purchase validators are unchanged. Integration tests in an isolated Atlas database confirmed supplier-specific pricing, purchase totals, immediate damage credit, credit application, overdraw rejection, and repeated invoice submissions. The test database was removed afterward.
+
+## Supplier payments and receipts
+
+Payments are recorded independently from purchases under `/payments` in the backend and `/purchases/payments/` in the mobile app. Each receipt uses the existing `payments` collection validator without requiring a database schema migration, storing `businessDate`, `receiptNumber` (`PAY-000001` via `counters._id = "paymentReceipt"`), `idempotencyKey`, `supplierId`, `supplierName`, `currency`, `amountMinor`, `allocations`, optional `reference` and `notes`, and `status` (`recorded` or `cancelled`).
+
+Confirmed business rules:
+
+- One supplier per payment receipt; inactive suppliers can still be selected to settle historical unpaid balances.
+- Partial payments and splitting a single payment across multiple finalized invoices for that supplier are supported.
+- Strict allocation: `sum(allocations[].amountMinor)` must exactly equal `amountMinor`, and each allocation cannot exceed that supplier's remaining unpaid balance (`payableMinor − recordedPaidMinor`). Overpayments and unallocated/advance payments are rejected.
+- Multi-supplier purchase invoices track each supplier's payable share independently through `purchaseCredits`.
+- Mistaken payments are never deleted: `POST /payments/:id/cancel` requires a reason, flips `status` to `cancelled` using optimistic concurrency, and writes an immutable `auditLogs` entry containing the previous version and snapshot. Cancelled receipts are excluded from paid totals.
+- Existing `reference` and `notes` fields capture payment mode/details (e.g., Cash, UPI/UTR, NEFT) without introducing a separate payment method schema field.
+
+Inside `savePayment`, idempotency is checked before opening a transaction, lookups are batched sequentially inside the transaction session, and incrementing the shared `paymentReceipt` counter serializes concurrent payments so overlapping requests cannot overpay an invoice. `GET /purchases` and `GET /purchases/:id` derive `paidMinor` and `outstandingMinor` directly from `status: "recorded"` payment allocations (never duplicating a payment as a purchase). PDF printing/export for receipts remains a separate future step.
+
+## Purchase invoice printing and PDF export
+
+Saved purchase invoices can be previewed, printed, and exported as PDF from `/purchases/print/[id]` (linked from both the saved invoice detail screen and the confirmation screen after saving a new purchase). Reprinting is strictly read-only: it fetches the canonical saved invoice via `GET /purchases/:id`, never creates or modifies records, and preserves the original invoice number and amounts.
+
+### Dependencies
+
+Added SDK 58-compatible packages via `npx @expo/agent-cli install expo-print expo-sharing` (both are included in Expo Go; no custom development build is required, and `expo-sharing` added its config plugin entry to `app.json`).
+
+### Print sizes and layouts
+
+Presets live in `src/features/printing/paper-sizes.ts`:
+
+- **58 mm slip** (`thermal58`): 58 mm thermal roll width with dynamic height estimated from item, supplier, payment, and contact counts (140–1800 mm), single-column dashed receipt layout.
+- **80 mm slip** (`thermal80`): 80 mm thermal roll width with dynamic height, single-column dashed receipt layout.
+- **A5 sheet** (`a5`): 148 × 210 mm portrait, compact tabular invoice layout with repeating table headers (`thead { display: table-header-group; }`).
+- **A4 sheet** (`a4`, default): 210 × 297 mm portrait, full tabular invoice layout with repeating table headers and page-break-safe summary cards.
+
+Printing goes through the platform's system print dialog and PDF generation flow (not direct Bluetooth/USB ESC-POS hardware commands). Monochrome-friendly typography avoids heavy ink usage and keeps thermal receipts sharp. No GST/tax fields, statutory invoice disclosures, or signature blocks are invented.
+
+### Business header and default size
+
+Editable business header details (`businessName`, optional `address`, optional `phone`, and `defaultPaperSize`) are stored locally on the device under key `print-settings-v1` using the existing `cacheStorage` adapter (`expo-file-system` on iOS/Android, `localStorage` on web). Defaults fall back to `TradeLedger` and `a4`. Validation enforces non-empty business name and length limits, corrupt persisted JSON is cleared safely, and `trySavePrintSettings` reads back the persisted payload to catch silent storage write failures. The editor is accessible both from the Home screen under **Settings → Business & invoice details** (`/settings/business`, with a live header preview card) and via the **Business header** button on `/purchases/print/[id]`; both reuse the shared controls in `src/features/printing/print-settings-fields.tsx`, and the Home and Print screens reload settings on focus. The modal editor uses a cross-platform React Native `Modal` with inline paper-size chips instead of nesting `@expo/ui` `BottomSheet` and `Picker` `Host` views, which caused a native Android crash when opening the sheet.
+
+### Platform behavior and snapshot enrichment
+
+- **iOS/Android**: `Print.printAsync` opens native printing and `Print.printToFileAsync` creates a PDF staged in `Paths.cache` as `TradeLedger-<ref>-<size>.pdf`, then shared/saved via `Sharing.shareAsync` (`mimeType: "application/pdf"`, `UTI: "com.adobe.pdf"`). On iOS, native `margins` (in points) are passed while print CSS resets `.paper` padding to zero to avoid double margins; on Android, `@page` margins control spacing.
+- **Web**: Because `expo-print`'s web implementation prints the entire host page (`window.print()`), `print-actions.ts` prints the generated invoice HTML inside an isolated hidden `<iframe>` (`srcDoc`) with `@page` sizing so only the formatted invoice prints and “Save as PDF” produces the selected paper size. Preview on web renders the exact generated HTML inside a sandboxed `<iframe sandbox="">`; preview on native renders a faithful React Native receipt/sheet preview from the same saved invoice data and formatting helpers without requiring a WebView dependency.
+- **Snapshot fields**: `getPurchase` in `backend/src/services/purchase-service.ts` (and `formatPurchaseResult`) now also returns stored `currency`, `damageTotalMinor`, and per-line `less`, `damageTreatment`, `grossAmountMinor`, and `damageDeductionMinor`. The mobile decoder treats these new fields as optional so printing works immediately against the currently deployed backend and displays richer discount/damage detail once the updated backend is deployed.
+
+Known limitations:
+
+- Direct Bluetooth/USB ESC-POS thermal printer communication is not implemented; thermal printers must be exposed via system print drivers / PDF share apps.
+- Web PDF download relies on the browser's print dialog (“Save as PDF”).
+- Runtime checks on physical iOS/Android printers and simulators remain deferred until tested on a device.
+
+## Delivery-driver dispatch, final invoice & editing (Phase 1)
+
+Phase 1 covers normal bread/product dispatch to delivery drivers, recording unsold good returns to produce the final invoice, editing open or finalized driver invoices, and audited cancellations. Damaged bread returns returned from retailers (and handover back to suppliers for credit) are intentionally deferred to Phase 2. No MongoDB validator migration is required because Phase 1 uses the existing `driverSales` and `auditLogs` schemas.
+
+### Backend API (`/driver-sales`)
+
+- `GET /driver-sales`: paginated list (`page`, `limit` up to 100, optional `status`: `all | dispatched | finalized | cancelled`, `driverId`, `businessDate`), sorted newest business date first.
+- `GET /driver-sales/:id`: full dispatch/invoice detail including product lines and newest-first `auditLogs` entries (`entityType: "driverSale"`).
+- `POST /driver-sales`: creates an open dispatch (`status: "dispatched"`) with unique server-generated `DSP-000001` (`counters._id = "driverDispatch"`) and retry-safe `idempotencyKey`. Requires active driver and active INR products with unique `productId` per dispatch and positive Decimal128 quantities. All return/sales fields stay `null` until settlement so unreturned stock never counts as confirmed sales.
+- `POST /driver-sales/:id/settle`: transitions `dispatched` → `finalized` inside a transaction with optimistic concurrency (`version === __v`). Requires explicit `returnedQuantity` (including `"0"`) for every product line, rejects `returnedQuantity > dispatchedQuantity`, computes `soldQuantity`, `returnAmountMinor`, `netSalesAmountMinor` (`grossAmountMinor - returnAmountMinor` so totals always reconcile under rounding), and sets invoice totals.
+- `PATCH /driver-sales/:id`: edits either a `dispatched` or `finalized` invoice inside a transaction with optimistic concurrency (`version === __v`). Preserves historical driver/product name and unit snapshots when unchanged (even if later renamed or deactivated), validates active status only when switching drivers or adding new products, requires a `reason` when editing a `finalized` invoice (optional note for open dispatches), recalculates all amounts server-side, and records an immutable `auditLogs` entry (`action: "corrected"`, `previousVersion`, `previousSnapshot`).
+- `POST /driver-sales/:id/cancel`: requires a `reason`, flips `status` to `"cancelled"` (never hard-deletes), and writes an immutable `auditLogs` entry (`action: "cancelled"`).
+
+### Mobile screens
+
+Routes under `src/app/sales/dispatches/` (linked from the Home screen **Driver dispatches** card):
+
+- `index.tsx`: list with status filter tabs (`All`, `Pending`, `Finalized`, `Cancelled`), pull-to-refresh, pagination, and **New dispatch** action.
+- `new.tsx`: create dispatch form with `BusinessDateField`, searchable active driver picker, multi-select catalog product picker (`defaultSalePriceMinor` prefilled and editable per dispatch), live gross preview, review screen, and save confirmation.
+- `[id].tsx`: open dispatch settlement form (blank return fields requiring explicit `0`, plus an **All sold (0)** shortcut, live net-sales preview, and **Finalize invoice**), finalized invoice breakdown, **Edit invoice** action, audit history list, and reason-required cancellation form.
+- `edit/[id].tsx`: reuses `DispatchFormScreen` in edit mode for both open dispatches and finalized invoices (showing return quantity fields and a required edit reason when finalized).
+
+Known limitations:
+
+- Damaged bread returns from retailers and supplier handover credits are deferred to Phase 2.
+- PDF printing for driver dispatches/invoices is not yet wired into this phase.
+- Runtime checks on physical devices/simulators remain deferred until tested on a device.
