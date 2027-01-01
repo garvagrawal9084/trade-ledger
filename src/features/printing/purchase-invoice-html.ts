@@ -2,11 +2,20 @@ import type { Discount } from "../products/api";
 import type { PurchaseDetail, PurchaseLineDetail, PurchaseSupplierDetail } from "../purchases/purchase-api";
 import type { PaperSizePreset, PrintContentHints } from "./paper-sizes";
 import type { PrintSettings } from "./print-settings";
+import { addDecimalQuantities } from "../../utils/quantity.ts";
 
 export type InvoiceFormatters = {
   formatMoney: (minor: number, currency?: string) => string;
   formatBusinessDate: (value: string) => string;
   pageHeightMm?: number;
+};
+
+export type PurchasePrintDocument = "purchase" | "damage" | "both";
+
+export const purchasePrintDocumentLabels: Record<PurchasePrintDocument, string> = {
+  purchase: "Purchase invoice",
+  damage: "Damage invoice",
+  both: "Purchase + damage",
 };
 
 export function escapeHtml(value: string) {
@@ -23,8 +32,8 @@ function formatMultilineHtml(value: string) {
 }
 
 export function hasPositiveQuantity(value: string) {
-  const trimmed = value.trim();
-  return trimmed !== "" && !/^0+(?:\.0+)?$/.test(trimmed);
+  const match = /^\+?(\d*\.?\d+)(?:e[+-]?\d+)?$/i.exec(value.trim());
+  return Boolean(match && /[1-9]/.test(match[1]));
 }
 
 export function formatInvoiceStatus(status: string) {
@@ -88,8 +97,7 @@ export function formatDamageDetail(
 
   const parts: string[] = [];
   if (damaged) {
-    const unitLabel = line.piecesPerCrate != null ? "pcs" : (line.unit ?? "units");
-    parts.push(`${line.damagedQuantity} ${unitLabel} dmg`);
+    parts.push(`${formatDamagedQuantity(line)} dmg`);
   }
   if (credited) {
     parts.push(`Credit +${formatMoney(line.damageCreditMinor, currency)}`);
@@ -101,23 +109,122 @@ export function formatDamageDetail(
   return parts.join(" · ");
 }
 
-export function getPurchasePrintHints(invoice: PurchaseDetail, settings: PrintSettings): PrintContentHints {
+export function formatDamagedQuantity(line: Pick<PurchaseLineDetail, "damagedQuantity" | "unit" | "piecesPerCrate">) {
+  const unit = line.piecesPerCrate != null ? "pcs" : (line.unit ?? "units");
+  return `${line.damagedQuantity} ${unit}`;
+}
+
+export function getDamagedSuppliers(invoice: PurchaseDetail) {
+  return invoice.suppliers
+    .map(supplier => ({ ...supplier, items: supplier.items.filter(line => hasPositiveQuantity(line.damagedQuantity)) }))
+    .filter(supplier => supplier.items.length > 0);
+}
+
+export function getDamageTotalRows(suppliers: readonly PurchaseSupplierDetail[]) {
+  const totals = new Map<string, string>();
+  let pieces = "0";
+
+  for (const supplier of suppliers) {
+    for (const line of supplier.items) {
+      const unit = line.unit?.trim().toLowerCase() || "units";
+      if (line.piecesPerCrate != null || ["piece", "pieces", "pc", "pcs"].includes(unit)) {
+        pieces = addDecimalQuantities(pieces, line.damagedQuantity);
+      } else {
+        totals.set(unit, addDecimalQuantities(totals.get(unit) ?? "0", line.damagedQuantity));
+      }
+    }
+  }
+
+  return [
+    ...Array.from(totals, ([unit, quantity]) => ({ label: `Total damaged (${unit})`, value: `${quantity} ${unit}`, strong: false })),
+    { label: "Total damaged pieces", value: `${pieces} pcs`, strong: true },
+  ];
+}
+
+export function getPurchasePrintHints(
+  invoice: PurchaseDetail,
+  settings: PrintSettings,
+  document: PurchasePrintDocument = "purchase",
+): PrintContentHints {
+  const damageSuppliers = document === "purchase" ? [] : getDamagedSuppliers(invoice);
+  const suppliers = document === "damage"
+    ? damageSuppliers
+    : [...invoice.suppliers, ...damageSuppliers];
   return {
-    itemCount: invoice.suppliers.reduce((sum, supplier) => sum + supplier.items.length, 0),
-    supplierCount: invoice.suppliers.length,
-    paymentCount: invoice.payments.length,
+    itemCount: suppliers.reduce((sum, supplier) => sum + supplier.items.length, 0),
+    supplierCount: suppliers.length,
+    paymentCount: document === "damage" ? 0 : invoice.payments.length,
     hasBusinessContact: Boolean(settings.address.trim() || settings.phone.trim()),
+    ...(document === "both" && damageSuppliers.length > 0 ? { documentCount: 2 } : {}),
   };
 }
 
-export function formatPrintFilename(reference: string, paperSizeId: PaperSizePreset["id"]) {
+export function formatPrintFilename(reference: string, paperSizeId: PaperSizePreset["id"], document: PurchasePrintDocument = "purchase") {
   const safeRef = reference
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 64) || "invoice";
-  return `TradeLedger-${safeRef}-${paperSizeId}.pdf`;
+  const suffix = document === "damage" ? "-damage" : document === "both" ? "-purchase-and-damage" : "";
+  return `TradeLedger-${safeRef}${suffix}-${paperSizeId}.pdf`;
+}
+
+function renderDamagePaper(invoice: PurchaseDetail, settings: PrintSettings, formatters: InvoiceFormatters) {
+  const suppliers = getDamagedSuppliers(invoice);
+  const displayNumber = invoice.supplierInvoiceNumber ?? invoice.invoiceNumber;
+  const supplierHtml = suppliers.map(supplier => `
+    <section class="damage-supplier">
+      <h2>${escapeHtml(supplier.supplierName)}</h2>
+      ${supplier.supplierInvoiceNumber ? `<div class="damage-meta">Supplier invoice: ${escapeHtml(supplier.supplierInvoiceNumber)}</div>` : ""}
+      <table class="damage-table">
+        <thead><tr><th>Product</th><th>Damaged qty</th></tr></thead>
+        <tbody>
+          ${supplier.items.map(line => `<tr><td>${escapeHtml(line.productName)}</td><td class="num">${escapeHtml(formatDamagedQuantity(line))}</td></tr>`).join("")}
+        </tbody>
+      </table>
+    </section>
+  `).join("");
+
+  return `<main class="paper damage-paper">
+    <header class="damage-header">
+      <div class="damage-business">${escapeHtml(settings.businessName.trim() || "TradeLedger")}</div>
+      ${settings.address.trim() ? `<div class="damage-meta">${formatMultilineHtml(settings.address.trim())}</div>` : ""}
+      ${settings.phone.trim() ? `<div class="damage-meta">Phone: ${escapeHtml(settings.phone.trim())}</div>` : ""}
+      <h1>Damage Invoice</h1>
+    </header>
+    <div class="damage-meta">Purchase invoice: ${escapeHtml(displayNumber)}</div>
+    ${invoice.supplierInvoiceNumber ? `<div class="damage-meta">System ref: ${escapeHtml(invoice.invoiceNumber)}</div>` : ""}
+    <div class="damage-meta">Business date: ${escapeHtml(formatters.formatBusinessDate(invoice.businessDate))}</div>
+    <div class="damage-meta">Status: ${escapeHtml(formatInvoiceStatus(invoice.status))}</div>
+    ${supplierHtml || "<p>No damaged products recorded.</p>"}
+    <footer class="damage-totals">
+      ${renderSummaryRows(getDamageTotalRows(suppliers))}
+    </footer>
+  </main>`;
+}
+
+function damagePaperStyles(preset: PaperSizePreset) {
+  const isSlip = preset.layout === "slip";
+  return `
+    .damage-header { text-align: ${isSlip ? "center" : "left"}; border-bottom: 1px solid #111; padding-bottom: 6px; margin-bottom: 6px; }
+    .damage-business { font-size: 1.35em; font-weight: 700; overflow-wrap: anywhere; }
+    .damage-header h1 { font-size: 1.25em; margin: 4px 0 0; text-transform: uppercase; }
+    .damage-meta { margin: 2px 0; overflow-wrap: anywhere; }
+    .damage-supplier { margin-top: 12px; }
+    .damage-supplier h2 { font-size: 1.05em; margin: 0 0 3px; overflow-wrap: anywhere; break-after: avoid; }
+    .damage-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 4px; }
+    .damage-table thead { display: table-header-group; }
+    .damage-table tr { break-inside: avoid; }
+    .damage-table th, .damage-table td { padding: ${isSlip ? "4px 2px" : "6px 8px"}; border: 1px solid #ccc; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    .damage-table th { font-weight: 700; }
+    .damage-table th:last-child, .damage-table td:last-child { width: ${isSlip ? "42%" : "28%"}; text-align: right; }
+    .damage-totals { margin-top: 8px; break-inside: avoid; }
+    .damage-totals .row-value { white-space: normal; overflow-wrap: anywhere; }
+    @media print {
+      .paper + .damage-paper { ${isSlip ? "border-top: 1px dashed #111; padding-top: 10px; margin-top: 10px;" : "break-before: page; page-break-before: always;"} }
+    }
+  `;
 }
 
 function renderSummaryRows(
@@ -264,6 +371,7 @@ function buildSlipHtml(
   settings: PrintSettings,
   preset: PaperSizePreset,
   formatters: InvoiceFormatters,
+  document: PurchasePrintDocument,
 ) {
   const { formatMoney, formatBusinessDate } = formatters;
   const hints = getPurchasePrintHints(invoice, settings);
@@ -343,7 +451,7 @@ function buildSlipHtml(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(`Purchase Invoice ${displayNumber}`)}</title>
+  <title>${escapeHtml(`${purchasePrintDocumentLabels[document]} ${displayNumber}`)}</title>
   <style>
     @page {
       size: ${preset.widthMm}mm ${heightMm}mm;
@@ -397,10 +505,11 @@ function buildSlipHtml(
       html, body { background: #ffffff; }
       .paper { width: 100%; margin: 0; padding: 0; box-shadow: none; }
     }
+    ${damagePaperStyles(preset)}
   </style>
 </head>
 <body>
-  <main class="paper">
+  ${document !== "damage" ? `<main class="paper">
     <header class="center">
       <div class="business">${escapeHtml(businessName)}</div>
       ${addressHtml}
@@ -428,7 +537,8 @@ function buildSlipHtml(
       <div>Saved record · ${escapeHtml(invoice.invoiceNumber)}</div>
       <div>Reprinted values match stored invoice.</div>
     </footer>
-  </main>
+  </main>` : ""}
+  ${document !== "purchase" ? renderDamagePaper(invoice, settings, formatters) : ""}
 </body>
 </html>`;
 }
@@ -438,6 +548,7 @@ function buildSheetHtml(
   settings: PrintSettings,
   preset: PaperSizePreset,
   formatters: InvoiceFormatters,
+  document: PurchasePrintDocument,
 ) {
   const { formatMoney, formatBusinessDate } = formatters;
   const hints = getPurchasePrintHints(invoice, settings);
@@ -564,7 +675,7 @@ function buildSheetHtml(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(`Purchase Invoice ${displayNumber}`)}</title>
+  <title>${escapeHtml(`${purchasePrintDocumentLabels[document]} ${displayNumber}`)}</title>
   <style>
     @page {
       size: ${preset.widthMm}mm ${preset.heightMm}mm;
@@ -701,10 +812,11 @@ function buildSheetHtml(
       html, body { background: #ffffff; }
       .paper { width: 100%; min-height: auto; margin: 0; padding: 0; box-shadow: none; }
     }
+    ${damagePaperStyles(preset)}
   </style>
 </head>
 <body>
-  <main class="paper">
+  ${document !== "damage" ? `<main class="paper">
     <header class="doc-header">
       <div>
         <div class="biz-name">${escapeHtml(businessName)}</div>
@@ -756,7 +868,8 @@ function buildSheetHtml(
       <span>Saved invoice record · ${escapeHtml(invoice.invoiceNumber)}</span>
       <span>Currency: ${escapeHtml(currency)} · Reprinting does not alter this record</span>
     </footer>
-  </main>
+  </main>` : ""}
+  ${document !== "purchase" ? renderDamagePaper(invoice, settings, formatters) : ""}
 </body>
 </html>`;
 }
@@ -766,8 +879,10 @@ export function buildPurchaseInvoiceHtml(
   settings: PrintSettings,
   preset: PaperSizePreset,
   formatters: InvoiceFormatters,
+  document: PurchasePrintDocument = "purchase",
 ) {
+  const selectedDocument = document === "both" && getDamagedSuppliers(invoice).length === 0 ? "purchase" : document;
   return preset.layout === "slip"
-    ? buildSlipHtml(invoice, settings, preset, formatters)
-    : buildSheetHtml(invoice, settings, preset, formatters);
+    ? buildSlipHtml(invoice, settings, preset, formatters, selectedDocument)
+    : buildSheetHtml(invoice, settings, preset, formatters, selectedDocument);
 }

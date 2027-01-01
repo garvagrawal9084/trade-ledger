@@ -23,7 +23,10 @@ import { PrintSettingsSheet, type PrintSettingsSaveOutcome } from "./print-setti
 import {
   buildPurchaseInvoiceHtml,
   formatPrintFilename,
+  getDamagedSuppliers,
   getPurchasePrintHints,
+  purchasePrintDocumentLabels,
+  type PurchasePrintDocument,
 } from "./purchase-invoice-html";
 
 type Props = { invoiceId: string };
@@ -32,6 +35,7 @@ type Notice = { kind: "success" | "error"; message: string };
 const printIcon = { ios: "printer", android: "print", web: "print" } as const;
 const downloadIcon = { ios: "square.and.arrow.up", android: "download", web: "download" } as const;
 const settingsIcon = { ios: "gearshape", android: "settings", web: "settings" } as const;
+const documentOptions = ["both", "purchase", "damage"] as const;
 
 export function PurchasePrintScreen({ invoiceId }: Props) {
   const colors = usePalette();
@@ -41,6 +45,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
   const [initialSettings] = useState<PrintSettings>(() => loadPrintSettings(cacheStorage));
   const [settings, setSettings] = useState<PrintSettings>(initialSettings);
   const [paperSizeId, setPaperSizeId] = useState<PaperSizeId>(initialSettings.defaultPaperSize);
+  const [selectedDocument, setSelectedDocument] = useState<PurchasePrintDocument>("both");
   const previousDefaultSizeRef = useRef<PaperSizeId>(initialSettings.defaultPaperSize);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSession, setSettingsSession] = useState(0);
@@ -83,9 +88,11 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
   }, [invoiceId, reload]);
 
   const preset = useMemo(() => getPaperSize(paperSizeId), [paperSizeId]);
+  const hasDamage = useMemo(() => !!invoice && getDamagedSuppliers(invoice).length > 0, [invoice]);
+  const document = hasDamage ? selectedDocument : "purchase";
   const hints = useMemo(
-    () => (invoice ? getPurchasePrintHints(invoice, settings) : null),
-    [invoice, settings],
+    () => (invoice ? getPurchasePrintHints(invoice, settings, document) : null),
+    [invoice, settings, document],
   );
   const html = useMemo(() => {
     if (!invoice || !hints) return "";
@@ -94,8 +101,8 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
       formatMoney,
       formatBusinessDate,
       pageHeightMm: metrics.heightMm,
-    });
-  }, [invoice, settings, preset, hints]);
+    }, document);
+  }, [invoice, settings, preset, hints, document]);
 
   function openSettings() {
     setSettingsSession(value => value + 1);
@@ -126,7 +133,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
       } else if (result.status === "print-dialog") {
         setNotice({ kind: "success", message: `Opened print dialog formatted for ${preset.label}.` });
       } else {
-        setNotice({ kind: "success", message: `Sent ${invoice.supplierInvoiceNumber ?? invoice.invoiceNumber} to printer (${preset.label}).` });
+        setNotice({ kind: "success", message: `Sent ${purchasePrintDocumentLabels[document].toLowerCase()} to printer (${preset.label}).` });
       }
     } catch (error) {
       setNotice({
@@ -145,7 +152,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
     setBusyAction("pdf");
     setNotice(null);
     const reference = invoice.supplierInvoiceNumber ?? invoice.invoiceNumber;
-    const fileName = formatPrintFilename(reference, preset.id);
+    const fileName = formatPrintFilename(reference, preset.id, document);
     try {
       const result = await downloadInvoicePdf(html, preset, hints, fileName);
       if (result.status === "print-dialog") {
@@ -201,6 +208,40 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
         contentContainerClassName="w-full max-w-3xl self-center gap-6 px-4 pb-6 pt-4 sm:px-6"
         contentInsetAdjustmentBehavior="automatic"
       >
+        {hasDamage ? (
+          <View className="gap-3 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark">
+            <Text accessibilityRole="header" className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark">
+              Documents to print
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              {documentOptions.map(option => {
+                const selected = option === document;
+                return (
+                  <Pressable
+                    key={option}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected, disabled: busyAction !== null }}
+                    testID={`print-document-${option}`}
+                    disabled={busyAction !== null}
+                    onPress={() => {
+                      setSelectedDocument(option);
+                      setNotice(null);
+                    }}
+                    className={`min-h-12 flex-1 basis-[28%] items-center justify-center rounded-xl border px-2 py-2 active:opacity-80 ${
+                      selected
+                        ? "border-accent bg-accenttint dark:border-accent-dark dark:bg-accenttint-dark"
+                        : "border-line bg-canvas dark:border-line-dark dark:bg-canvas-dark"
+                    }`}
+                  >
+                    <Text className={`text-center text-body font-semibold ${selected ? "text-accent dark:text-accent-dark" : "text-ink dark:text-ink-dark"}`}>
+                      {purchasePrintDocumentLabels[option]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
         {/* Print size picker */}
         <View
           className="gap-4 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
@@ -238,6 +279,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
                   accessibilityState={{ selected }}
                   accessibilityLabel={`${option.label}, ${option.subtitle}`}
                   testID={`paper-size-${option.id}`}
+                  disabled={busyAction !== null}
                   onPress={() => {
                     setPaperSizeId(option.id);
                     setNotice(null);
@@ -313,6 +355,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
             settings={settings}
             preset={preset}
             html={html}
+            document={document}
           />
         </View>
       </ScrollView>

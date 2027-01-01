@@ -1,5 +1,5 @@
 import { createElement } from "react";
-import { Text, View } from "react-native";
+import { Text, View, type ViewStyle } from "react-native";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import type { PurchaseDetail } from "@/features/purchases/purchase-api";
 import { formatMoney, formatSignedMoney } from "@/utils/money";
@@ -8,9 +8,14 @@ import type { PaperSizePreset } from "./paper-sizes";
 import type { PrintSettings } from "./print-settings";
 import {
   formatDamageDetail,
+  formatDamagedQuantity,
   formatInvoiceStatus,
   formatLessDetail,
   getPurchasePrintHints,
+  getDamagedSuppliers,
+  getDamageTotalRows,
+  purchasePrintDocumentLabels,
+  type PurchasePrintDocument,
 } from "./purchase-invoice-html";
 
 type Props = {
@@ -18,6 +23,7 @@ type Props = {
   settings: PrintSettings;
   preset: PaperSizePreset;
   html: string;
+  document: PurchasePrintDocument;
 };
 
 const tabular = { fontVariant: ["tabular-nums"] as ("tabular-nums")[] };
@@ -75,7 +81,7 @@ function PaperRow({
   );
 }
 
-export function InvoicePaperPreview({ invoice, settings, preset, html }: Props) {
+export function InvoicePaperPreview({ invoice, settings, preset, html, document }: Props) {
   if (process.env.EXPO_OS === "web") {
     const isNarrow = preset.id === "thermal58";
     const height = preset.layout === "slip" ? (isNarrow ? 500 : 540) : 640;
@@ -85,7 +91,7 @@ export function InvoicePaperPreview({ invoice, settings, preset, html }: Props) 
         style={{ borderCurve: "continuous", height }}
       >
         {createElement("iframe", {
-          title: `Purchase invoice preview (${preset.label})`,
+          title: `${purchasePrintDocumentLabels[document]} preview (${preset.label})`,
           srcDoc: html,
           sandbox: "",
           style: {
@@ -106,6 +112,18 @@ export function InvoicePaperPreview({ invoice, settings, preset, html }: Props) 
   const isSlip = preset.layout === "slip";
   const isNarrow = preset.id === "thermal58";
   const maxWidth = preset.id === "thermal58" ? 236 : preset.id === "thermal80" ? 316 : preset.id === "a5" ? 440 : 620;
+  const paperStyle: ViewStyle = {
+    width: "100%",
+    maxWidth,
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: isNarrow ? 12 : isSlip ? 16 : 18,
+    paddingVertical: isNarrow ? 14 : 18,
+    borderWidth: 1,
+    borderColor: "#D4D7D2",
+    gap: isSlip ? 8 : 12,
+    boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)",
+  };
+  const damagedSuppliers = getDamagedSuppliers(invoice);
   const showGrandPayments =
     invoice.status === "finalized" &&
     invoice.payableMinor !== null &&
@@ -114,22 +132,10 @@ export function InvoicePaperPreview({ invoice, settings, preset, html }: Props) 
 
   return (
     <View
-      className="items-center rounded-2xl border border-line bg-surface px-3 py-4 dark:border-line-dark dark:bg-surface-dark"
+      className="items-center gap-4 rounded-2xl border border-line bg-surface px-3 py-4 dark:border-line-dark dark:bg-surface-dark"
       style={{ borderCurve: "continuous" }}
     >
-      <View
-        style={{
-          width: "100%",
-          maxWidth,
-          backgroundColor: "#FFFFFF",
-          paddingHorizontal: isNarrow ? 12 : isSlip ? 16 : 18,
-          paddingVertical: isNarrow ? 14 : 18,
-          borderWidth: 1,
-          borderColor: "#D4D7D2",
-          gap: isSlip ? 8 : 12,
-          boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)",
-        }}
-      >
+      {document !== "damage" ? <View style={paperStyle}>
         {/* Header */}
         <View
           style={{
@@ -478,7 +484,41 @@ export function InvoicePaperPreview({ invoice, settings, preset, html }: Props) 
             Saved record · {invoice.invoiceNumber} · {currency}
           </Text>
         </View>
-      </View>
+      </View> : null}
+      {document !== "purchase" ? (
+        <View style={paperStyle}>
+          <View style={{ gap: 3, alignItems: isSlip ? "center" : "flex-start", borderBottomWidth: 1, borderBottomColor: "#111111", paddingBottom: 6 }}>
+            <Text style={{ fontSize: isNarrow ? 14 : 17, fontWeight: "700", color: "#111111", textAlign: isSlip ? "center" : "left" }}>
+              {businessName}
+            </Text>
+            {settings.address.trim() ? <Text style={{ fontSize: 10, color: "#444444" }}>{settings.address.trim()}</Text> : null}
+            {settings.phone.trim() ? <Text style={{ fontSize: 10, color: "#444444" }}>Phone: {settings.phone.trim()}</Text> : null}
+            <Text style={{ fontSize: 13, fontWeight: "700", color: "#111111" }}>DAMAGE INVOICE</Text>
+          </View>
+          <View style={{ gap: 2 }}>
+            <PaperRow label="Purchase invoice" value={displayNumber} compact={isSlip} />
+            {invoice.supplierInvoiceNumber ? <PaperRow label="System ref" value={invoice.invoiceNumber} compact={isSlip} /> : null}
+            <PaperRow label="Business date" value={formatBusinessDate(invoice.businessDate)} compact={isSlip} />
+            <PaperRow label="Status" value={formatInvoiceStatus(invoice.status)} compact={isSlip} />
+          </View>
+          {damagedSuppliers.map(supplier => (
+            <View key={supplier.supplierId ?? supplier.supplierName} style={{ gap: 4 }}>
+              <Text style={{ fontSize: 12, fontWeight: "700", color: "#111111" }}>{supplier.supplierName}</Text>
+              {supplier.supplierInvoiceNumber ? <Text style={{ fontSize: 10, color: "#444444" }}>Supplier invoice: {supplier.supplierInvoiceNumber}</Text> : null}
+              <PaperRow label="Product" value="Damaged qty" strong compact={isSlip} />
+              {supplier.items.map(line => (
+                <PaperRow key={line.productId} label={line.productName} value={formatDamagedQuantity(line)} compact={isSlip} />
+              ))}
+            </View>
+          ))}
+          {damagedSuppliers.length === 0 ? <Text style={{ fontSize: 11, color: "#111111" }}>No damaged products recorded.</Text> : null}
+          <View style={{ marginTop: 4, gap: 2 }}>
+            {getDamageTotalRows(damagedSuppliers).map(row => (
+              <PaperRow key={row.label} {...row} compact={isSlip} />
+            ))}
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }

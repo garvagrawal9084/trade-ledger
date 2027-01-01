@@ -26,6 +26,7 @@ export type PrintContentHints = {
   supplierCount: number;
   paymentCount: number;
   hasBusinessContact: boolean;
+  documentCount?: number;
 };
 
 export const defaultPaperSizeId: PaperSizeId = "a4";
@@ -91,8 +92,9 @@ export function mmToPoints(mm: number) {
 
 export function estimateSlipHeightMm(preset: PaperSizePreset, hints: PrintContentHints) {
   const isNarrow = preset.id === "thermal58";
-  const baseMm = isNarrow ? 118 : 108;
-  const contactMm = hints.hasBusinessContact ? (isNarrow ? 18 : 14) : 0;
+  const documentCount = hints.documentCount ?? 1;
+  const baseMm = (isNarrow ? 118 : 108) * documentCount;
+  const contactMm = hints.hasBusinessContact ? (isNarrow ? 18 : 14) * documentCount : 0;
   const supplierMm = Math.max(1, hints.supplierCount) * (isNarrow ? 28 : 24);
   const itemMm = Math.max(1, hints.itemCount) * (isNarrow ? 22 : 17);
   const paymentMm = hints.paymentCount > 0 ? 14 + hints.paymentCount * (isNarrow ? 11 : 9) : 0;

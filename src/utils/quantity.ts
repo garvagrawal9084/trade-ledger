@@ -22,6 +22,41 @@ export function quantityAtMost(left: string, right: string) {
   return leftFraction.padEnd(length, "0") <= rightFraction.padEnd(length, "0");
 }
 
+function parseDecimal(value: string) {
+  const match = /^\+?(\d*)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(value.trim());
+  if (!match || (!match[1] && !match[2])) throw new Error(`Invalid decimal quantity: ${value}`);
+  const fraction = match[2] ?? "";
+  const exponent = Number(match[3] ?? 0) - fraction.length;
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 6176) throw new Error("Quantity precision is outside the supported range.");
+  return { coefficient: BigInt(match[1] + fraction), exponent };
+}
+
+function formatDecimal(coefficient: bigint, exponent: number): string {
+  if (coefficient === 0n) return "0";
+  let digits = coefficient.toString();
+  let exp = exponent;
+  while (exp < 0 && digits.endsWith("0")) {
+    digits = digits.slice(0, -1);
+    exp += 1;
+  }
+  if (exp >= 0) return digits + "0".repeat(exp);
+  const decimalPlaces = -exp;
+  if (decimalPlaces >= digits.length) {
+    return `0.${"0".repeat(decimalPlaces - digits.length)}${digits}`;
+  }
+  const split = digits.length - decimalPlaces;
+  return `${digits.slice(0, split)}.${digits.slice(split)}`;
+}
+
+export function addDecimalQuantities(left: string, right: string): string {
+  const a = parseDecimal(left);
+  const b = parseDecimal(right);
+  const exponent = Math.min(a.exponent, b.exponent);
+  const leftInt = a.coefficient * 10n ** BigInt(a.exponent - exponent);
+  const rightInt = b.coefficient * 10n ** BigInt(b.exponent - exponent);
+  return formatDecimal(leftInt + rightInt, exponent);
+}
+
 export function isCrateUnit(unit: string | null | undefined): boolean {
   return typeof unit === "string" && unit.trim().toLowerCase() === "crate";
 }

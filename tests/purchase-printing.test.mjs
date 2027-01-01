@@ -23,6 +23,8 @@ import {
   formatDamageDetail,
   formatLessDetail,
   formatPrintFilename,
+  getDamagedSuppliers,
+  getDamageTotalRows,
   getPurchasePrintHints,
 } from "../src/features/printing/purchase-invoice-html.ts";
 import { formatBusinessDate } from "../src/features/purchases/business-date.ts";
@@ -308,6 +310,117 @@ test("generated HTML renders slip and sheet layouts with escaped content and exa
       assert.ok(html.includes("slip-item"));
     }
   }
+});
+
+test("damage invoice prints only damaged products, quantities and supplier references on every paper size", () => {
+  const supplier = sampleInvoice.suppliers[0];
+  const line = supplier.items[0];
+  const invoice = {
+    ...sampleInvoice,
+    suppliers: [
+      {
+        ...supplier,
+        items: [
+          { ...line, productId: "bread", productName: "Bread <Large>", unit: "crate", piecesPerCrate: 12, damagedQuantity: "3", damageCreditMinor: 0 },
+          { ...line, productId: "butter", productName: "Good butter", damagedQuantity: "0.00" },
+        ],
+      },
+      {
+        ...supplier,
+        supplierId: "sup-2",
+        supplierName: "Beta Foods",
+        supplierInvoiceNumber: "B-102",
+        items: [{ ...line, productName: "Flour", unit: "kg", damagedQuantity: "1.5" }],
+      },
+      {
+        ...supplier,
+        supplierId: "sup-3",
+        supplierName: "No damage supplier",
+        items: [{ ...line, damagedQuantity: "0E-10" }],
+      },
+    ],
+  };
+  assert.deepEqual(getDamagedSuppliers(invoice).map(group => group.items.map(item => item.productName)), [["Bread <Large>"], ["Flour"]]);
+  const damageHints = getPurchasePrintHints(invoice, defaultPrintSettings, "damage");
+  const bothHints = getPurchasePrintHints(invoice, defaultPrintSettings, "both");
+  assert.equal(damageHints.itemCount, 2);
+  assert.equal(damageHints.supplierCount, 2);
+  assert.equal(damageHints.paymentCount, 0);
+  assert.equal(bothHints.itemCount, 6);
+  assert.equal(bothHints.documentCount, 2);
+  assert.ok(estimateSlipHeightMm(getPaperSize("thermal58"), bothHints) > estimateSlipHeightMm(getPaperSize("thermal58"), getPurchasePrintHints(invoice, defaultPrintSettings)));
+
+  for (const preset of paperSizes) {
+    const formatters = { formatMoney, formatBusinessDate, pageHeightMm: getPrintPageMetrics(preset, bothHints).heightMm };
+    const damage = buildPurchaseInvoiceHtml(invoice, defaultPrintSettings, preset, formatters, "damage");
+    assert.ok(damage.includes("<h1>Damage Invoice</h1>"));
+    assert.ok(damage.includes("Bread &lt;Large&gt;"));
+    assert.ok(damage.includes("3 pcs"));
+    assert.ok(damage.includes("1.5 kg"));
+    assert.ok(damage.includes("SUP-INV/9"));
+    assert.ok(damage.includes("B-102"));
+    assert.ok(damage.includes("PUR-000042"));
+    assert.ok(!damage.includes("Good butter"));
+    assert.ok(!damage.includes("No damage supplier"));
+    assert.ok(!damage.includes("Total payable"));
+    assert.ok(!damage.includes("<main class=\"paper\">"));
+    const totals = damage.split('<footer class="damage-totals">')[1];
+    assert.ok(totals.includes("Total damaged pieces"));
+    assert.ok(totals.includes("3 pcs"));
+    assert.ok(totals.includes("1.5 kg"));
+
+    const both = buildPurchaseInvoiceHtml(invoice, defaultPrintSettings, preset, formatters, "both");
+    assert.ok(both.includes("Total payable"));
+    assert.ok(both.indexOf("<main class=\"paper\">") < both.indexOf("<main class=\"paper damage-paper\">"));
+    assert.ok(!both.split('<main class="paper damage-paper">')[1].includes("Good butter"));
+    assert.ok(both.includes(preset.layout === "sheet" ? "page-break-before: always" : "border-top: 1px dashed #111; padding-top: 10px"));
+  }
+  assert.equal(formatPrintFilename("SUP-INV/9", "a4", "damage"), "TradeLedger-SUP-INV-9-damage-a4.pdf");
+  assert.equal(formatPrintFilename("SUP-INV/9", "a4", "both"), "TradeLedger-SUP-INV-9-purchase-and-damage-a4.pdf");
+});
+
+test("damage totals add pieces across suppliers and keep custom units separate", () => {
+  const supplier = sampleInvoice.suppliers[0];
+  const item = supplier.items[0];
+  const invoice = {
+    ...sampleInvoice,
+    suppliers: [
+      { ...supplier, items: [
+        { ...item, unit: "crate", piecesPerCrate: 12, damagedQuantity: "12" },
+        { ...item, unit: "piece", damagedQuantity: "8" },
+        { ...item, unit: "kg", damagedQuantity: "0.1" },
+      ] },
+      { ...supplier, supplierId: "sup-2", items: [
+        { ...item, unit: "PCS", damagedQuantity: "2E+1" },
+        { ...item, unit: "kg", damagedQuantity: "0.2" },
+        { ...item, unit: "piece", damagedQuantity: "0" },
+      ] },
+    ],
+  };
+  assert.deepEqual(getDamageTotalRows(getDamagedSuppliers(invoice)), [
+    { label: "Total damaged (kg)", value: "0.3 kg", strong: false },
+    { label: "Total damaged pieces", value: "40 pcs", strong: true },
+  ]);
+  assert.deepEqual(getDamageTotalRows([]), [
+    { label: "Total damaged pieces", value: "0 pcs", strong: true },
+  ]);
+});
+
+test("combined printing omits the damage document when no damage is recorded", () => {
+  const invoice = {
+    ...sampleInvoice,
+    suppliers: sampleInvoice.suppliers.map(supplier => ({
+      ...supplier,
+      items: supplier.items.map(line => ({ ...line, damagedQuantity: "0", damageCreditMinor: 0 })),
+    })),
+  };
+  const preset = getPaperSize("a4");
+  const formatters = { formatMoney, formatBusinessDate };
+  assert.deepEqual(getPurchasePrintHints(invoice, defaultPrintSettings, "both"), getPurchasePrintHints(invoice, defaultPrintSettings));
+  assert.equal(
+    buildPurchaseInvoiceHtml(invoice, defaultPrintSettings, preset, formatters, "both"),
+    buildPurchaseInvoiceHtml(invoice, defaultPrintSettings, preset, formatters),
+  );
 });
 
 test("legacy invoice payload without optional line LESS or damageTreatment still prints cleanly", () => {

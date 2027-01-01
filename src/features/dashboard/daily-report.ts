@@ -1,3 +1,5 @@
+import { addDecimalQuantities as addDecimals } from "../../utils/quantity.ts";
+
 export type UnitQuantityTotal = {
   unit: string;
   dispatched: string;
@@ -188,42 +190,6 @@ export function decodeDailyReport(payload: unknown): DailyReport {
     }),
     salesMinusPurchasesMinor: readSignedMinor(data.salesMinusPurchasesMinor, "salesMinusPurchasesMinor"),
   };
-}
-
-type DecimalParts = { coefficient: bigint; exponent: number };
-
-function parseDecimal(value: string): DecimalParts {
-  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(value.trim());
-  if (!match) throw new Error(`Invalid decimal quantity: ${value}`);
-  const fraction = match[2] ?? "";
-  const exponent = Number(match[3] ?? 0) - fraction.length;
-  return { coefficient: BigInt(match[1] + fraction), exponent };
-}
-
-function formatDecimal(coefficient: bigint, exponent: number): string {
-  if (coefficient === 0n) return "0";
-  let digits = coefficient.toString();
-  let exp = exponent;
-  while (exp < 0 && digits.endsWith("0")) {
-    digits = digits.slice(0, -1);
-    exp += 1;
-  }
-  if (exp >= 0) return digits + "0".repeat(exp);
-  const decimalPlaces = -exp;
-  if (digits.length <= decimalPlaces) {
-    return `0.${"0".repeat(decimalPlaces - digits.length)}${digits}`;
-  }
-  const split = digits.length - decimalPlaces;
-  return `${digits.slice(0, split)}.${digits.slice(split)}`;
-}
-
-function addDecimals(left: string, right: string): string {
-  const a = parseDecimal(left);
-  const b = parseDecimal(right);
-  const exponent = Math.min(a.exponent, b.exponent);
-  const leftInt = a.coefficient * 10n ** BigInt(a.exponent - exponent);
-  const rightInt = b.coefficient * 10n ** BigInt(b.exponent - exponent);
-  return formatDecimal(leftInt + rightInt, exponent);
 }
 
 function sumMinor(values: readonly number[]): number {
