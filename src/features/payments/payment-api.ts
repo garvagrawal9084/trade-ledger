@@ -1,4 +1,5 @@
-import { apiRequest, ApiError, readObject } from "@/services/api";
+import { apiRequest, apiSave, apiScreenRead, ApiError, readObject } from "@/services/api";
+import { matchesSavedFields, saveConflict } from "@/services/save-confirmation";
 
 function readMinor(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
@@ -189,7 +190,7 @@ export function listPayments(
   const params = new URLSearchParams({ page: String(page), limit: "20" });
   if (options.status && options.status !== "all") params.set("status", options.status);
   if (options.supplierId) params.set("supplierId", options.supplierId);
-  return apiRequest(
+  return apiScreenRead(
     `/payments?${params.toString()}`,
     payload => {
       const result = readObject(payload);
@@ -202,15 +203,15 @@ export function listPayments(
         totalPages: pagination.totalPages,
       };
     },
-    { signal },
+    signal,
   );
 }
 
 export function getPayment(id: string, signal?: AbortSignal) {
-  return apiRequest(
+  return apiScreenRead(
     `/payments/${encodeURIComponent(id)}`,
     payload => readPaymentDetail(readObject(payload).data),
-    { signal },
+    signal,
   );
 }
 
@@ -223,17 +224,40 @@ export function createPayment(body: {
   reference?: string;
   notes?: string;
 }) {
-  return apiRequest(
+  const expected = {
+    status: "recorded", businessDate: body.businessDate, supplierId: body.supplierId,
+    amountMinor: body.amountMinor, allocations: body.allocations,
+    reference: body.reference?.trim() || null, notes: body.notes?.trim() || null,
+  };
+  return apiSave(
     "/payments",
     payload => readPaymentDetail(readObject(payload).data),
-    { method: "POST", body },
+    {
+      method: "POST", body, retrySafe: true, confirmOnConflict: false,
+      confirmation: {
+        path: `/payments/by-request/${encodeURIComponent(body.idempotencyKey)}`,
+        check: record => matchesSavedFields(record, expected) ? record : null,
+      },
+    },
   );
 }
 
 export function cancelPayment(id: string, reason: string) {
-  return apiRequest(
-    `/payments/${encodeURIComponent(id)}/cancel`,
+  const path = `/payments/${encodeURIComponent(id)}`;
+  return apiSave(
+    `${path}/cancel`,
     payload => readPaymentDetail(readObject(payload).data),
-    { method: "POST", body: { reason } },
+    {
+      method: "POST", body: { reason }, retrySafe: true,
+      confirmation: {
+        path,
+        check: record => {
+          if (record.id !== id) throw new ApiError("The backend returned a different payment.", "INVALID_RESPONSE");
+          if (record.status !== "cancelled") return null;
+          if (record.cancellation?.reason !== reason.trim()) throw saveConflict();
+          return record;
+        },
+      },
+    },
   );
 }

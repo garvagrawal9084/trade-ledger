@@ -1,4 +1,5 @@
-import { apiRequest, ApiError, readObject } from "@/services/api";
+import { apiSave, apiScreenRead, ApiError, readObject } from "@/services/api";
+import { confirmVersionedRecord, hasMatchingAudit, matchesSavedFields } from "@/services/save-confirmation";
 import { moneyInput } from "@/utils/money";
 import type {
   computeDispatchTotals,
@@ -284,7 +285,7 @@ export function listDriverSales(
   if (options.areaId) params.set("areaId", options.areaId);
   if (options.businessDate) params.set("businessDate", options.businessDate);
 
-  return apiRequest(`/driver-sales?${params.toString()}`, payload => {
+  return apiScreenRead(`/driver-sales?${params.toString()}`, payload => {
     const result = readObject(payload);
     const pagination = readObject(result.pagination);
     if (!Array.isArray(result.data) || typeof pagination.totalPages !== "number") {
@@ -294,13 +295,13 @@ export function listDriverSales(
       data: result.data.map(readSummary),
       totalPages: pagination.totalPages,
     };
-  }, { signal });
+  }, signal);
 }
 
 export function getDriverSale(id: string, signal?: AbortSignal): Promise<DriverSaleDetail> {
-  return apiRequest(`/driver-sales/${encodeURIComponent(id)}`, payload => {
+  return apiScreenRead(`/driver-sales/${encodeURIComponent(id)}`, payload => {
     return readDriverSaleDetail(readObject(payload).data);
-  }, { signal });
+  }, signal);
 }
 
 export function createDriverSale(
@@ -308,19 +309,30 @@ export function createDriverSale(
   totals: ReturnType<typeof computeDispatchTotals>,
   idempotencyKey: string,
 ): Promise<DriverSaleDetail> {
-  return apiRequest("/driver-sales", payload => readDriverSaleDetail(readObject(payload).data), {
+  const body = {
+    businessDate: draft.businessDate,
+    driverId: draft.driver!.id,
+    areaId: draft.area!.id,
+    idempotencyKey,
+    items: totals.items.map(({ productId, dispatchedQuantity, crateCount, loosePieces, saleUnitPriceMinor }) => ({
+      productId,
+      dispatchedQuantity,
+      ...(crateCount !== null ? { crateCount, loosePieces: loosePieces ?? 0 } : {}),
+      saleUnitPriceMinor,
+    })),
+  };
+  const expected = {
+    businessDate: body.businessDate, driverId: body.driverId, areaId: body.areaId, status: "dispatched", version: 0,
+    items: body.items.map(item => ({ crateCount: null, loosePieces: null, ...item })),
+  };
+  return apiSave("/driver-sales", payload => readDriverSaleDetail(readObject(payload).data), {
     method: "POST",
-    body: {
-      businessDate: draft.businessDate,
-      driverId: draft.driver!.id,
-      areaId: draft.area!.id,
-      idempotencyKey,
-      items: totals.items.map(({ productId, dispatchedQuantity, crateCount, loosePieces, saleUnitPriceMinor }) => ({
-        productId,
-        dispatchedQuantity,
-        ...(crateCount !== null ? { crateCount, loosePieces: loosePieces ?? 0 } : {}),
-        saleUnitPriceMinor,
-      })),
+    retrySafe: true,
+    confirmOnConflict: false,
+    body,
+    confirmation: {
+      path: `/driver-sales/by-request/${encodeURIComponent(idempotencyKey)}`,
+      check: record => matchesSavedFields(record, expected) ? record : null,
     },
   });
 }
@@ -330,9 +342,16 @@ export function settleDriverSale(
   version: number,
   items: { productId: string; returnedQuantity: string; damagedQuantity: string }[],
 ): Promise<DriverSaleDetail> {
-  return apiRequest(`/driver-sales/${encodeURIComponent(id)}/settle`, payload => readDriverSaleDetail(readObject(payload).data), {
+  const path = `/driver-sales/${encodeURIComponent(id)}`;
+  return apiSave(`${path}/settle`, payload => readDriverSaleDetail(readObject(payload).data), {
     method: "POST",
+    retrySafe: true,
     body: { version, items },
+    confirmation: {
+      path,
+      check: record => confirmVersionedRecord(record, id, version,
+        record.status === "finalized" && matchesSavedFields(record.items, items)),
+    },
   });
 }
 
@@ -367,15 +386,37 @@ export function editDriverSale(
         })),
   };
 
-  return apiRequest(`/driver-sales/${encodeURIComponent(id)}`, payload => readDriverSaleDetail(readObject(payload).data), {
+  const path = `/driver-sales/${encodeURIComponent(id)}`;
+  const expected = {
+    businessDate: body.businessDate,
+    ...(body.driverId ? { driverId: body.driverId } : {}),
+    ...(body.areaId ? { areaId: body.areaId } : {}),
+    status,
+    items: body.items.map(item => ({ crateCount: null, loosePieces: null, ...item })),
+  };
+  return apiSave(path, payload => readDriverSaleDetail(readObject(payload).data), {
     method: "PATCH",
+    retrySafe: true,
     body,
+    confirmation: {
+      path,
+      check: record => confirmVersionedRecord(record, id, version,
+        matchesSavedFields(record, expected) &&
+        hasMatchingAudit(record, "corrected", body.reason || "Updated dispatch before finalization", version)),
+    },
   });
 }
 
 export function cancelDriverSale(id: string, reason: string, version?: number): Promise<DriverSaleDetail> {
-  return apiRequest(`/driver-sales/${encodeURIComponent(id)}/cancel`, payload => readDriverSaleDetail(readObject(payload).data), {
+  const path = `/driver-sales/${encodeURIComponent(id)}`;
+  return apiSave(`${path}/cancel`, payload => readDriverSaleDetail(readObject(payload).data), {
     method: "POST",
+    retrySafe: true,
     body: { reason, ...(version === undefined ? {} : { version }) },
+    confirmation: {
+      path,
+      check: record => confirmVersionedRecord(record, id, version,
+        record.status === "cancelled" && hasMatchingAudit(record, "cancelled", reason.trim(), version)),
+    },
   });
 }

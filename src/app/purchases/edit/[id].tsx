@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { StatePanel } from "@/components/ui/state-panel";
 import { getPurchase, type PurchaseDetail } from "@/features/purchases/purchase-api";
 import { PurchaseInvoiceScreen } from "@/features/purchases/purchase-invoice-screen";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 
 export default function EditPurchaseInvoiceScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -48,7 +48,7 @@ export default function EditPurchaseInvoiceScreen() {
               ? "Try again"
               : undefined
           }
-          onAction={() => setReload(value => value + 1)}
+          onAction={() => { invalidateScreenReads(); setReload(value => value + 1); }}
         />
       </>
     );

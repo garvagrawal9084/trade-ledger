@@ -140,6 +140,11 @@ test("driver dispatches support areas, idempotency, edit while open and finalize
   assert.equal(created.returnTotalMinor, null);
   assert.equal(created.netSalesTotalMinor, null);
   assert.equal(created.items[0].returnedQuantity, null);
+  const confirmedDispatch = await request(`/driver-sales/by-request/${createPayload.idempotencyKey}`);
+  assert.equal(confirmedDispatch.status, 200);
+  assert.equal(confirmedDispatch.body.data.id, created.id);
+  assert.equal(confirmedDispatch.body.data.items[0].dispatchedQuantity, "50");
+  assert.equal((await request("/driver-sales/by-request/missing-request")).status, 404);
 
   // Changing area price later does not rewrite saved dispatch snapshot.
   assert.equal(
@@ -292,12 +297,18 @@ test("driver dispatches support areas, idempotency, edit while open and finalize
   assert.equal(firstRetry.body.data.status, "finalized");
 
   // The sales-only and combined reports agree and preserve saved product and driver names.
-  const [salesReport, combinedReport] = await Promise.all([
+  const [salesReport, combinedReport, summaryReport] = await Promise.all([
     request("/reports/sales?businessDate=2026-12-30"),
     request("/reports/daily?businessDate=2026-12-30"),
+    request("/reports/daily/summary?businessDate=2026-12-30"),
   ]);
   assert.equal(salesReport.status, 200);
   assert.equal(combinedReport.status, 200);
+  assert.equal(summaryReport.status, 200);
+  assert.equal(Object.hasOwn(summaryReport.body.data, "dispatches"), false);
+  for (const key of Object.keys(summaryReport.body.data)) {
+    assert.deepEqual(summaryReport.body.data[key], combinedReport.body.data[key]);
+  }
   assert.deepEqual(salesReport.body.data.sales, combinedReport.body.data.sales);
   assert.equal(salesReport.body.data.sales.finalizedCount, 2);
   assert.ok(salesReport.body.data.salesProducts.some((row: { name: string }) => row.name === "Brown Bread"));
@@ -332,4 +343,54 @@ test("driver dispatches support areas, idempotency, edit while open and finalize
   assert.equal((await request(`/driver-sales?areaId=${areaA.id}`)).body.pagination.total, 1);
   assert.equal((await request(`/driver-sales?areaId=${areaB.id}`)).body.pagination.total, 1);
   assert.equal((await request(`/driver-sales/${new Types.ObjectId()}`)).status, 404);
+});
+
+test("damage handover creation and cancellation are confirmable without duplicating supplier credit", async () => {
+  const supplier = (await request("/suppliers", "POST", { name: "Handover confirmation supplier" })).body.data;
+  const driver = (await request("/drivers", "POST", { name: "Handover driver" })).body.data;
+  const area = (await request("/areas", "POST", { name: "Handover area" })).body.data;
+  const product = (await request("/products", "POST", { name: "Handover bread", defaultPurchasePriceMinor: 200, defaultSalePriceMinor: 300 })).body.data;
+  const saleInput = { businessDate: "2026-12-30", driverId: driver.id, areaId: area.id, idempotencyKey: "handover-dispatch", items: [{ productId: product.id, dispatchedQuantity: "10", saleUnitPriceMinor: 300 }] };
+  const createdSale = await request("/driver-sales", "POST", saleInput);
+  assert.equal(createdSale.status, 201);
+  const sale = createdSale.body.data;
+  const settled = await request(`/driver-sales/${sale.id}/settle`, "POST", { version: sale.version, items: [{ productId: product.id, returnedQuantity: "1", damagedQuantity: "3" }] });
+  assert.equal(settled.status, 200);
+
+  const input = { businessDate: "2026-12-30", supplierId: supplier.id, idempotencyKey: "handover-confirmation", reference: "Credit slip", notes: "Damaged bread", items: [{ driverSaleId: sale.id, productId: product.id, quantity: "2", creditMinor: 400 }] };
+  const created = await request("/damage-handovers", "POST", input);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const handover = created.body.data;
+  const lookup = `/damage-handovers/by-request/${input.idempotencyKey}`;
+  const confirmed = await request(lookup);
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.data.id, handover.id);
+  assert.equal(confirmed.body.data.items[0].quantity, "2");
+  assert.equal((await request("/damage-handovers/by-request/missing-request")).status, 404);
+  const repeated = await request("/damage-handovers", "POST", input);
+  assert.equal(repeated.status, 201);
+  assert.equal(repeated.body.data.id, handover.id);
+  assert.equal((await request(`/purchases/credit-balance/${supplier.id}`)).body.data.balanceMinor, 400);
+  const saleAfterHandover = await request(`/driver-sales/${sale.id}`);
+  assert.equal(saleAfterHandover.body.data.items[0].handedOverQuantity, "2");
+  assert.equal(saleAfterHandover.body.data.items[0].remainingDamageQuantity, "1");
+  const pending = await request(`/damage-handovers/pending?productId=${product.id}&page=1&limit=1`);
+  assert.equal(pending.body.pagination.total, 1);
+  assert.equal(pending.body.data[0].remainingQuantity, "1");
+  const nextPending = await request(`/damage-handovers/pending?productId=${product.id}&page=2&limit=1`);
+  assert.equal(nextPending.body.pagination.total, 1);
+  assert.deepEqual(nextPending.body.data, []);
+
+  const cancel = { reason: "Corrected supplier slip", version: handover.version };
+  const cancelled = await request(`/damage-handovers/${handover.id}/cancel`, "POST", cancel);
+  assert.equal(cancelled.status, 200);
+  assert.equal((await request(`/damage-handovers/${handover.id}/cancel`, "POST", cancel)).status, 409);
+  const confirmedCancel = await request(lookup);
+  assert.equal(confirmedCancel.body.data.status, "cancelled");
+  assert.equal(confirmedCancel.body.data.version, handover.version + 1);
+  assert.equal(confirmedCancel.body.data.auditLogs[0].reason, cancel.reason);
+  assert.equal((await request(`/purchases/credit-balance/${supplier.id}`)).body.data.balanceMinor, 0);
+  const saleAfterCancel = await request(`/driver-sales/${sale.id}`);
+  assert.equal(saleAfterCancel.body.data.items[0].handedOverQuantity, "0");
+  assert.equal(saleAfterCancel.body.data.items[0].remainingDamageQuantity, "3");
 });

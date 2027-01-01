@@ -162,7 +162,6 @@ export function PaymentFormScreen() {
     setAllocations({});
     setSaveError(null);
     setShowErrors(false);
-    setRequestId(createPaymentRequestId());
   }
 
   function toggleInvoice(invoice: OutstandingInvoice) {

@@ -21,6 +21,26 @@ export function formatMoney(minor: number, currency = "INR") {
   return `${currency === "INR" ? "₹" : `${currency} `}${formatted}.${fraction}`;
 }
 
+export function parseSignedMoneyMinor(value: string): number | null {
+  const normalized = value.trim().replace(/^−/, "-");
+  if (!/^[+-]?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(normalized)) return null;
+  const negative = normalized.startsWith("-");
+  const unsigned = normalized.replace(/^[+-]/, "");
+  const minor = parseMoneyMinor(unsigned);
+  if (minor === null) return null;
+  return negative && minor !== 0 ? -minor : minor;
+}
+
+export function signedMoneyInput(minor: number) {
+  return minor < 0 ? `-${moneyInput(-minor)}` : moneyInput(minor);
+}
+
+export function formatSignedMoney(minor: number, currency = "INR") {
+  if (minor < 0) return `−${formatMoney(-minor, currency)}`;
+  if (minor > 0) return `+${formatMoney(minor, currency)}`;
+  return formatMoney(0, currency);
+}
+
 export function parsePercentage(value: string): string | null {
   const trimmed = value.trim();
   const normalized = trimmed.startsWith(".") ? `0${trimmed}` : trimmed.replace(/\.$/, "");

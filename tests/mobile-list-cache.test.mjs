@@ -4,7 +4,7 @@ import { createMasterListCache } from "../src/features/master-data/list-cache.ts
 
 const all = { search: "", status: "all", page: 1, limit: 20 };
 const active = { ...all, status: "active" };
-const records = [{ id: "1", active: true }, { id: "2", active: false }];
+const records = [{ id: "1", name: "Bread", active: true }, { id: "2", name: "Milk", active: false }];
 
 function page(data = records, options = all, total = data.length) {
   return { data, pagination: { page: options.page, limit: options.limit, total, totalPages: Math.ceil(total / options.limit) } };
@@ -21,7 +21,8 @@ test("recent complete catalog results can also populate active and inactive pick
   assert.deepEqual(cache.get(active), { page: page([records[0]], active), fresh: true });
   const inactive = { ...all, status: "inactive" };
   assert.deepEqual(cache.get(inactive), { page: page([records[1]], inactive), fresh: true });
-  assert.equal(cache.get({ ...active, search: "milk" }), undefined);
+  const milkSearch = { ...active, search: "milk" };
+  assert.deepEqual(cache.get(milkSearch), { page: page([], milkSearch), fresh: true });
   assert.equal(cache.get({ ...active, page: 2 }), undefined);
 
   now += 30_000;
@@ -29,6 +30,24 @@ test("recent complete catalog results can also populate active and inactive pick
   now += 270_000;
   assert.equal(cache.get(all), undefined);
   assert.equal(cache.get(active), undefined);
+});
+
+test("complete scoped pricing lists filter searches locally while excluding inactive references", async () => {
+  const catalog = [
+    { id: "1", name: "Bread [large]", active: true, productActive: true, supplierActive: true },
+    { id: "2", name: "Bread small", active: true, productActive: false, supplierActive: true },
+    { id: "3", name: "Milk", active: false, productActive: true, supplierActive: true },
+  ];
+  const cache = createMasterListCache({ isActive: item => item.active && item.productActive && item.supplierActive });
+  await cache.load(all, async () => page(catalog));
+  assert.deepEqual(cache.get({ ...active, search: "BREAD" }).page.data, [catalog[0]]);
+  assert.deepEqual(cache.get({ ...all, search: "[large]" }).page.data, [catalog[0]]);
+  assert.deepEqual(cache.get({ ...all, status: "inactive", search: "milk" }).page.data, [catalog[2]]);
+
+  const picker = createMasterListCache();
+  await picker.load(active, async () => page([catalog[0]], active));
+  assert.deepEqual(picker.get({ ...active, search: "bread" }).page.data, [catalog[0]]);
+  assert.equal(picker.get(all), undefined);
 });
 
 test("incomplete and differently filtered pages are kept separate", async () => {

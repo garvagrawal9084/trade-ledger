@@ -60,6 +60,26 @@ export const pendingMoneyField = {
   },
 } as const;
 
+export const signedMoneyField = {
+  type: Number,
+  required: true,
+  validate: {
+    validator: (value: number) => Number.isSafeInteger(value),
+    message: "Adjustment must be a safe integer in minor units.",
+  },
+} as const;
+
+export const pendingSignedMoneyField = {
+  ...signedMoneyField,
+  required: false,
+  default: null,
+  validate: {
+    ...signedMoneyField.validate,
+    validator: (value: number | null) =>
+      value == null || Number.isSafeInteger(value),
+  },
+} as const;
+
 export function matchesMinorTotal(
   total: number | null | undefined,
   values: (number | null | undefined)[],

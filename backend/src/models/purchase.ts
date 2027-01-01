@@ -13,6 +13,7 @@ import {
   optionalNonnegativeIntegerField,
   optionalPositiveIntegerField,
   pendingMoneyField,
+  pendingSignedMoneyField,
   quantityField,
 } from "./fields.ts";
 
@@ -81,6 +82,9 @@ const purchaseSupplierSchema = new Schema({
   supplierId: { type: Schema.Types.ObjectId, ref: "Supplier", required: true },
   supplierName: nameField,
   supplierInvoiceNumber: { type: String, trim: true },
+  tradeDiscount1Minor: pendingMoneyField,
+  tradeDiscount2Minor: pendingMoneyField,
+  roundOffMinor: pendingSignedMoneyField,
 }, { _id: false, strict: "throw" });
 
 const purchaseSchema = new Schema(
@@ -97,6 +101,9 @@ const purchaseSchema = new Schema(
     grossTotalMinor: pendingMoneyField,
     damageTotalMinor: pendingMoneyField,
     discountTotalMinor: pendingMoneyField,
+    tradeDiscount1TotalMinor: pendingMoneyField,
+    tradeDiscount2TotalMinor: pendingMoneyField,
+    roundOffTotalMinor: pendingSignedMoneyField,
     netTotalMinor: pendingMoneyField,
     status: {
       type: String,
@@ -151,11 +158,50 @@ purchaseSchema.pre("validate", function () {
   }
 
   const lines = this.items ?? [];
+  const lineNetSum = lines.reduce<bigint | null>((sum, line) => {
+    if (sum === null || line?.totalAmountMinor == null || !Number.isSafeInteger(line.totalAmountMinor)) return null;
+    return sum + BigInt(line.totalAmountMinor);
+  }, 0n);
+  const td1Total = this.tradeDiscount1TotalMinor ?? 0;
+  const td2Total = this.tradeDiscount2TotalMinor ?? 0;
+  const roundOffTotal = this.roundOffTotalMinor ?? 0;
+
+  if (this.suppliers?.length) {
+    const supplierTd1Sum = this.suppliers.reduce((sum, s) => sum + BigInt(s?.tradeDiscount1Minor ?? 0), 0n);
+    const supplierTd2Sum = this.suppliers.reduce((sum, s) => sum + BigInt(s?.tradeDiscount2Minor ?? 0), 0n);
+    const supplierRoundOffSum = this.suppliers.reduce((sum, s) => sum + BigInt(s?.roundOffMinor ?? 0), 0n);
+    if (
+      supplierTd1Sum !== BigInt(td1Total) ||
+      supplierTd2Sum !== BigInt(td2Total) ||
+      supplierRoundOffSum !== BigInt(roundOffTotal)
+    ) {
+      this.invalidate("netTotalMinor", "Invoice trade discount and round-off totals must match supplier adjustments.");
+    }
+    for (const supplier of this.suppliers) {
+      const supplierLineNet = lines
+        .filter(line => line?.supplierId?.toString() === supplier?.supplierId?.toString())
+        .reduce((sum, line) => sum + BigInt(line?.totalAmountMinor ?? 0), 0n);
+      const supplierTd = BigInt(supplier?.tradeDiscount1Minor ?? 0) + BigInt(supplier?.tradeDiscount2Minor ?? 0);
+      if (supplierTd > supplierLineNet) {
+        this.invalidate("suppliers", "Trade discounts cannot exceed the supplier subtotal.");
+      } else if (supplierLineNet - supplierTd + BigInt(supplier?.roundOffMinor ?? 0) < 0n) {
+        this.invalidate("suppliers", "Round off cannot make the supplier total negative.");
+      }
+    }
+  }
+
+  const expectedNet = lineNetSum === null
+    ? null
+    : lineNetSum - BigInt(td1Total) - BigInt(td2Total) + BigInt(roundOffTotal);
   if (
     !matchesMinorTotal(this.grossTotalMinor, lines.map((line) => line?.grossAmountMinor)) ||
     !matchesMinorTotal(this.damageTotalMinor, lines.map((line) => line?.damageDeductionMinor)) ||
     !matchesMinorTotal(this.discountTotalMinor, lines.map((line) => line?.discountAmountMinor)) ||
-    !matchesMinorTotal(this.netTotalMinor, lines.map((line) => line?.totalAmountMinor))
+    lineNetSum === null ||
+    BigInt(td1Total) + BigInt(td2Total) > lineNetSum ||
+    expectedNet === null ||
+    expectedNet < 0n ||
+    BigInt(this.netTotalMinor!) !== expectedNet
   ) {
     this.invalidate("netTotalMinor", "Invoice totals must match their corresponding line amounts.");
   }

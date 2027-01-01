@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { Text, View } from "react-native";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import type { PurchaseDetail } from "@/features/purchases/purchase-api";
-import { formatMoney } from "@/utils/money";
+import { formatMoney, formatSignedMoney } from "@/utils/money";
 import { formatCrateBreakdown } from "@/utils/quantity";
 import type { PaperSizePreset } from "./paper-sizes";
 import type { PrintSettings } from "./print-settings";
@@ -223,6 +223,16 @@ export function InvoicePaperPreview({ invoice, settings, preset, html }: Props) 
             supplier.creditAppliedMinor > 0 ||
             supplier.creditEarnedMinor > 0 ||
             supplier.creditBalanceMinor !== null;
+          const hasAdjustments =
+            supplier.tradeDiscount1Minor > 0 ||
+            supplier.tradeDiscount2Minor > 0 ||
+            supplier.roundOffMinor !== 0;
+          const supplierLineNet =
+            supplier.netTotalMinor !== null
+              ? supplier.netTotalMinor + supplier.tradeDiscount1Minor + supplier.tradeDiscount2Minor - supplier.roundOffMinor
+              : null;
+          const supplierSubTotal =
+            supplier.netTotalMinor !== null ? supplier.netTotalMinor - supplier.roundOffMinor : null;
           const showSupplierPayments =
             invoice.status === "finalized" &&
             supplier.payableMinor !== null &&
@@ -320,8 +330,23 @@ export function InvoicePaperPreview({ invoice, settings, preset, html }: Props) 
                   gap: 1,
                 }}
               >
-                {hasCredits && supplier.netTotalMinor !== null ? (
-                  <PaperRow label="Subtotal" value={formatMoney(supplier.netTotalMinor, currency)} compact={isSlip} />
+                {(hasCredits || hasAdjustments) && supplierLineNet !== null ? (
+                  <PaperRow label="Subtotal" value={formatMoney(supplierLineNet, currency)} compact={isSlip} />
+                ) : null}
+                {supplier.tradeDiscount1Minor > 0 ? (
+                  <PaperRow label="Trade Discount (1)" value={`−${formatMoney(supplier.tradeDiscount1Minor, currency)}`} compact={isSlip} />
+                ) : null}
+                {supplier.tradeDiscount2Minor > 0 ? (
+                  <PaperRow label="Trade Discount (2)" value={`−${formatMoney(supplier.tradeDiscount2Minor, currency)}`} compact={isSlip} />
+                ) : null}
+                {supplier.roundOffMinor !== 0 && supplierSubTotal !== null ? (
+                  <>
+                    <PaperRow label="Sub total" value={formatMoney(supplierSubTotal, currency)} compact={isSlip} />
+                    <PaperRow label="Round off (R/O)" value={formatSignedMoney(supplier.roundOffMinor, currency)} compact={isSlip} />
+                  </>
+                ) : null}
+                {hasCredits && hasAdjustments && supplier.netTotalMinor !== null ? (
+                  <PaperRow label="Invoice total" value={formatMoney(supplier.netTotalMinor, currency)} compact={isSlip} />
                 ) : null}
                 {supplier.creditAppliedMinor > 0 ? (
                   <PaperRow label="Prior credit applied" value={`−${formatMoney(supplier.creditAppliedMinor, currency)}`} compact={isSlip} />
@@ -375,6 +400,18 @@ export function InvoicePaperPreview({ invoice, settings, preset, html }: Props) 
           ) : null}
           {invoice.discountTotalMinor !== null && invoice.discountTotalMinor > 0 ? (
             <PaperRow label="Company LESS" value={`−${formatMoney(invoice.discountTotalMinor, currency)}`} compact={isSlip} />
+          ) : null}
+          {invoice.tradeDiscount1TotalMinor > 0 ? (
+            <PaperRow label="Trade Discount (1)" value={`−${formatMoney(invoice.tradeDiscount1TotalMinor, currency)}`} compact={isSlip} />
+          ) : null}
+          {invoice.tradeDiscount2TotalMinor > 0 ? (
+            <PaperRow label="Trade Discount (2)" value={`−${formatMoney(invoice.tradeDiscount2TotalMinor, currency)}`} compact={isSlip} />
+          ) : null}
+          {invoice.roundOffTotalMinor !== 0 && invoice.netTotalMinor !== null ? (
+            <>
+              <PaperRow label="Sub total" value={formatMoney(invoice.netTotalMinor - invoice.roundOffTotalMinor, currency)} compact={isSlip} />
+              <PaperRow label="Round off (R/O)" value={formatSignedMoney(invoice.roundOffTotalMinor, currency)} compact={isSlip} />
+            </>
           ) : null}
           {invoice.netTotalMinor !== null ? (
             <PaperRow label="Invoice total" value={formatMoney(invoice.netTotalMinor, currency)} compact={isSlip} />

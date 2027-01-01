@@ -5,8 +5,10 @@ import {
   parseAreaProductListOptions,
   parseDirectoryInput,
   parseListOptions,
+  parseMasterUpdate,
   parseProductInput,
   parseRecordId,
+  parseSupplierProductInput,
 } from "../src/validators/master-data.ts";
 
 const product = {
@@ -59,6 +61,29 @@ test("partial edits distinguish omitted and cleared optional values", () => {
   assert.throws(() => parseDirectoryInput({}, "update"), { name: "ApiError" });
   assert.throws(() => parseDirectoryInput({ active: "false" }, "update"), { name: "ApiError" });
   assert.throws(() => parseDirectoryInput({ _id: "new" }, "update"), { name: "ApiError" });
+});
+
+test("a product creation can reserve its MongoDB identifier for confirmation", () => {
+  const clientId = "507f1f77bcf86cd799439011";
+  assert.equal(parseProductInput({ ...product, clientId }, "create")._id, clientId);
+  assert.throws(() => parseProductInput({ ...product, clientId: "invalid" }, "create"), { name: "ApiError" });
+  assert.throws(() => parseProductInput({ clientId }, "update"), { name: "ApiError" });
+  assert.throws(() => parseProductInput({ ...product, _id: clientId }, "create"), { name: "ApiError" });
+});
+
+test("directory and pricing creates accept client identifiers and version guards are validated", () => {
+  const clientId = "507f1f77bcf86cd799439011";
+  const productId = "507f1f77bcf86cd799439012";
+  const input = { clientId, productId, active: true };
+  assert.equal(parseDirectoryInput({ clientId, name: "Supplier" }, "create")._id, clientId);
+  assert.equal(parseSupplierProductInput({ ...input, supplierId: clientId, purchasePriceMinor: 1000, less: { type: "none" } }, "create")._id, clientId);
+  assert.equal(parseAreaProductInput({ ...input, areaId: clientId, salePriceMinor: 1200 }, "create")._id, clientId);
+  assert.throws(() => parseDirectoryInput({ clientId, name: "Supplier" }, "update"), { name: "ApiError" });
+  assert.throws(() => parseSupplierProductInput({ clientId, active: false }, "update"), { name: "ApiError" });
+  assert.deepEqual(parseMasterUpdate({ active: false, expectedVersion: 4 }), { fields: { active: false }, expectedVersion: 4 });
+  for (const expectedVersion of [-1, 0.5, "2", null]) {
+    assert.throws(() => parseMasterUpdate({ active: false, expectedVersion }), { name: "ApiError" });
+  }
 });
 
 test("list query and record identifiers reject malformed values", () => {

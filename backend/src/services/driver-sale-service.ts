@@ -3,6 +3,7 @@ import { Area, AuditLog, Counter, Driver, DriverSale, Product } from "../models/
 import { decimalsAddTo } from "../models/fields.ts";
 import { ApiError, invalidInput } from "../utils/api-error.ts";
 import {
+  addDecimals,
   calculateDispatchLine,
   calculateSettledLine,
   compareDecimals,
@@ -199,17 +200,25 @@ async function serializeDetail(record: DriverSaleLean, session?: mongoose.Client
     .session(session ?? null)
     .lean<AuditEntryLean[]>();
 
-  // Keep transaction queries sequential per session.
-  const auditEntries = await auditQuery;
-  const handedOverMap = await getHandedOverQuantitiesForSales([record._id], session);
-  const handovers = await listHandoversForSale(record._id, session);
+  // Reuse the handover rows already needed by the detail screen to calculate quantities.
+  const handoverQuery = () => listHandoversForSale(record._id, session);
+  const [auditEntries, handovers] = session
+    ? [await auditQuery, await handoverQuery()] as const
+    : await Promise.all([auditQuery, handoverQuery()]);
+  const handedOverMap = new Map<string, string>();
+  for (const handover of handovers) {
+    if (handover.status !== "recorded") continue;
+    for (const item of handover.items) {
+      handedOverMap.set(item.productId, addDecimals(handedOverMap.get(item.productId) ?? "0", item.quantity));
+    }
+  }
 
   return {
     ...serializeBase(record),
     items: record.items.map(line =>
       serializeLine(
         line,
-        handedOverMap.get(`${record._id.toString()}:${line.productId.toString()}`) ?? "0",
+        handedOverMap.get(line.productId.toString()) ?? "0",
       ),
     ),
     handovers,
@@ -342,6 +351,12 @@ export async function listDriverSales(options: DriverSaleListOptions) {
 
 export async function getDriverSale(id: string) {
   const record = await DriverSale.findById(new Types.ObjectId(id)).lean<DriverSaleLean>();
+  if (!record) throw new ApiError(404, "NOT_FOUND", "Dispatch invoice not found.");
+  return serializeDetail(record);
+}
+
+export async function getDriverSaleByRequest(key: string) {
+  const record = await DriverSale.findOne({ idempotencyKey: key }).lean<DriverSaleLean>();
   if (!record) throw new ApiError(404, "NOT_FOUND", "Dispatch invoice not found.");
   return serializeDetail(record);
 }
@@ -736,6 +751,7 @@ export async function editDriverSale(id: string, input: DriverSaleEditInput) {
       sale.netSalesTotalMinor = null;
     }
 
+    sale.increment();
     await sale.save({ session });
     await AuditLog.create(
       [{

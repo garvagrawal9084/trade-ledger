@@ -72,11 +72,11 @@ The first collection holds each supplier's available credit balance in paise. Th
 | --- | --- |
 | `businessDate` | Date selected for the purchase |
 | `invoiceNumber`, `idempotencyKey` | Unique internal references |
-| `suppliers` | Supplier references, name snapshots and optional external invoice references for all deliveries included in one invoice |
+| `suppliers` | Supplier references, name snapshots, optional external invoice references, optional `tradeDiscount1Minor`, `tradeDiscount2Minor` and signed `roundOffMinor` for all deliveries included in one invoice |
 | `supplierId`, `supplierName`, `supplierInvoiceNumber` | Single-supplier compatibility fields and invoice supplier name summary |
 | `currency` | Currency for the recorded purchase |
 | `items` | Embedded purchased product lines |
-| `grossTotalMinor`, `damageTotalMinor`, `discountTotalMinor`, `netTotalMinor` | Recorded invoice totals |
+| `grossTotalMinor`, `damageTotalMinor`, `discountTotalMinor`, `tradeDiscount1TotalMinor`, `tradeDiscount2TotalMinor`, `roundOffTotalMinor`, `netTotalMinor` | Recorded invoice totals (`roundOffTotalMinor` is signed; `netTotalMinor = sum(line.totalAmountMinor) - tradeDiscount1TotalMinor - tradeDiscount2TotalMinor + roundOffTotalMinor`) |
 | `status` | `draft`, `finalized` or `cancelled` |
 
 Each item keeps its `supplierId` for grouped invoices, `productId`, `productName`, optional `unit`, nullable crate snapshots (`piecesPerCrate`, `crateCount`, `loosePieces`), `unitPriceMinor` (per piece when `piecesPerCrate` is set), `quantity` (total pieces for crate lines), `damagedQuantity` (always in pieces for crate lines), `less` and `damageTreatment`, as well as the recorded line amounts `grossAmountMinor`, `damageDeductionMinor`, `discountAmountMinor` and `totalAmountMinor`. When crate fields are present, `quantity` must equal `crateCount × piecesPerCrate + loosePieces`.

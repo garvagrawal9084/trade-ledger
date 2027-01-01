@@ -24,9 +24,11 @@ export type RequestOptions = {
   method?: "GET" | "POST" | "PATCH";
   body?: unknown;
   signal?: AbortSignal;
+  timeoutMs?: number;
+  screenCache?: boolean;
 };
 
-const readTimeoutsMs = [7000, 8000, 8000];
+const readTimeoutsMs = [4500, 6000, 8000];
 const writeTimeoutMs = 30000;
 const maxRetryDelayMs = 5000;
 const retryableStatuses = new Set([408, 429, 500, 502, 503, 504]);
@@ -164,6 +166,43 @@ type PendingRead = {
 };
 
 const pendingReads = new Map<string, PendingRead>();
+const screenReads = new Map<string, { value: unknown; fetchedAt: number }>();
+const screenFreshForMs = 20_000;
+const maximumScreenReads = 48;
+let readRevision = 0;
+let activeWrites = 0;
+
+export function invalidateScreenReads() {
+  readRevision++;
+  screenReads.clear();
+  pendingReads.clear();
+}
+
+export function discardScreenRead(url: string) {
+  screenReads.delete(url);
+}
+
+function freshScreenRead(url: string) {
+  const cached = screenReads.get(url);
+  if (!cached) return undefined;
+  const age = Date.now() - cached.fetchedAt;
+  if (age < 0 || age >= screenFreshForMs) {
+    screenReads.delete(url);
+    return undefined;
+  }
+  screenReads.delete(url);
+  screenReads.set(url, cached);
+  return cached;
+}
+
+function rememberScreenRead(url: string, value: unknown) {
+  screenReads.delete(url);
+  screenReads.set(url, { value, fetchedAt: Date.now() });
+  if (screenReads.size > maximumScreenReads) {
+    const oldest = screenReads.keys().next().value;
+    if (oldest !== undefined) screenReads.delete(oldest);
+  }
+}
 
 function removeRead(url: string, read: PendingRead) {
   if (pendingReads.get(url) === read) pendingReads.delete(url);
@@ -214,14 +253,24 @@ function sharedRead(url: string, signal?: AbortSignal): Promise<unknown> {
 
 export async function requestJson(url: string, options: RequestOptions = {}): Promise<unknown> {
   if ((options.method ?? "GET") === "GET") {
-    return sharedRead(url, options.signal);
+    if (options.timeoutMs !== undefined) return requestOnce(url, options, options.timeoutMs);
+    if (!options.screenCache) return sharedRead(url, options.signal);
+    if (options.signal?.aborted) throw cancelledRequest();
+    const cached = activeWrites === 0 ? freshScreenRead(url) : undefined;
+    if (cached) return cached.value;
+    const revision = readRevision;
+    const value = await sharedRead(url, options.signal);
+    if (!options.signal?.aborted && activeWrites === 0 && revision === readRevision) rememberScreenRead(url, value);
+    return value;
   }
 
   // A new read after a mutation must see its own server response.
-  pendingReads.clear();
+  activeWrites++;
+  invalidateScreenReads();
   try {
-    return await requestOnce(url, options, writeTimeoutMs);
+    return await requestOnce(url, options, options.timeoutMs ?? writeTimeoutMs);
   } finally {
-    pendingReads.clear();
+    activeWrites--;
+    invalidateScreenReads();
   }
 }

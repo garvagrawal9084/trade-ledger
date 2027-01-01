@@ -32,6 +32,8 @@ export type DailyReport = {
     cancelledCount: number;
     grossTotalMinor: number;
     discountTotalMinor: number;
+    tradeDiscountTotalMinor: number;
+    roundOffTotalMinor: number;
     damageDeductionTotalMinor: number;
     netTotalMinor: number;
     damageCreditEarnedMinor: number;
@@ -128,6 +130,8 @@ export function decodeDailyReport(payload: unknown): DailyReport {
       cancelledCount: readCount(purchases.cancelledCount, "purchases.cancelledCount"),
       grossTotalMinor: readNonnegativeMinor(purchases.grossTotalMinor, "purchases.grossTotalMinor"),
       discountTotalMinor: readNonnegativeMinor(purchases.discountTotalMinor, "purchases.discountTotalMinor"),
+      tradeDiscountTotalMinor: readNonnegativeMinor(purchases.tradeDiscountTotalMinor ?? 0, "purchases.tradeDiscountTotalMinor"),
+      roundOffTotalMinor: readSignedMinor(purchases.roundOffTotalMinor ?? 0, "purchases.roundOffTotalMinor"),
       damageDeductionTotalMinor: readNonnegativeMinor(purchases.damageDeductionTotalMinor, "purchases.damageDeductionTotalMinor"),
       netTotalMinor: readNonnegativeMinor(purchases.netTotalMinor, "purchases.netTotalMinor"),
       damageCreditEarnedMinor: readNonnegativeMinor(purchases.damageCreditEarnedMinor, "purchases.damageCreditEarnedMinor"),
@@ -244,6 +248,9 @@ export type ClientPurchaseInput = {
   grossTotalMinor: number | null;
   damageTotalMinor: number | null;
   discountTotalMinor: number | null;
+  tradeDiscount1TotalMinor?: number | null;
+  tradeDiscount2TotalMinor?: number | null;
+  roundOffTotalMinor?: number | null;
   netTotalMinor: number | null;
   creditEarnedMinor: number;
   creditAppliedMinor: number;
@@ -300,6 +307,19 @@ export function aggregateClientDailyReport(params: {
 
   const grossTotalMinor = sumMinor(finalizedPurchases.map((p) => p.grossTotalMinor ?? 0));
   const discountTotalMinor = sumMinor(finalizedPurchases.map((p) => p.discountTotalMinor ?? 0));
+  const tradeDiscountTotalMinor = sumMinor(
+    finalizedPurchases.map((p) => sumMinor([p.tradeDiscount1TotalMinor ?? 0, p.tradeDiscount2TotalMinor ?? 0])),
+  );
+  const roundOffTotalMinor = Number(
+    finalizedPurchases.reduce((sum, p) => {
+      const value = p.roundOffTotalMinor ?? 0;
+      if (!Number.isSafeInteger(value)) throw new Error("Invalid round-off amount.");
+      return sum + BigInt(value);
+    }, 0n),
+  );
+  if (!Number.isSafeInteger(roundOffTotalMinor)) {
+    throw new Error("Round-off total exceeds the supported monetary range.");
+  }
   const damageDeductionTotalMinor = sumMinor(finalizedPurchases.map((p) => p.damageTotalMinor ?? 0));
   const netTotalMinor = sumMinor(finalizedPurchases.map((p) => p.netTotalMinor ?? 0));
   const damageCreditEarnedMinor = sumMinor(finalizedPurchases.map((p) => p.creditEarnedMinor));
@@ -453,6 +473,8 @@ export function aggregateClientDailyReport(params: {
         cancelledCount: cancelledPurchaseCount,
         grossTotalMinor,
         discountTotalMinor,
+        tradeDiscountTotalMinor,
+        roundOffTotalMinor,
         damageDeductionTotalMinor,
         netTotalMinor,
         damageCreditEarnedMinor,

@@ -3,6 +3,7 @@ import {
   cancelPurchase,
   editPurchase,
   getPurchase,
+  getPurchaseByRequest,
   getSupplierCreditBalance,
   listPurchases,
   parsePurchaseCancelInput,
@@ -11,7 +12,7 @@ import {
   parsePurchaseListOptions,
   savePurchase,
 } from "../services/purchase-service.ts";
-import { parseRecordId } from "../validators/master-data.ts";
+import { parseRecordId, parseRequestKey } from "../validators/master-data.ts";
 import { ApiError } from "../utils/api-error.ts";
 
 export const purchaseRouter = Router();
@@ -20,6 +21,9 @@ purchaseRouter.get("/", async (request, response) => {
 });
 purchaseRouter.get("/credit-balance/:supplierId", async (request, response) => {
   response.json({ data: await getSupplierCreditBalance(parseRecordId(request.params.supplierId)) });
+});
+purchaseRouter.get("/by-request/:key", async (request, response) => {
+  response.json({ data: await getPurchaseByRequest(parseRequestKey(request.params.key)) });
 });
 purchaseRouter.get("/:id", async (request, response) => {
   response.json({ data: await getPurchase(parseRecordId(request.params.id)) });

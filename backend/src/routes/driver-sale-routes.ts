@@ -4,6 +4,7 @@ import {
   createDriverSale,
   editDriverSale,
   getDriverSale,
+  getDriverSaleByRequest,
   listDriverSales,
   settleDriverSale,
 } from "../services/driver-sale-service.ts";
@@ -15,12 +16,16 @@ import {
   parseDriverSaleListOptions,
   parseDriverSaleSettleInput,
 } from "../utils/driver-sale-calculation.ts";
-import { parseRecordId } from "../validators/master-data.ts";
+import { parseRecordId, parseRequestKey } from "../validators/master-data.ts";
 
 export const driverSaleRouter = Router();
 
 driverSaleRouter.get("/", async (request, response) => {
   response.json(await listDriverSales(parseDriverSaleListOptions(request.query)));
+});
+
+driverSaleRouter.get("/by-request/:key", async (request, response) => {
+  response.json({ data: await getDriverSaleByRequest(parseRequestKey(request.params.key)) });
 });
 
 driverSaleRouter.get("/:id", async (request, response) => {

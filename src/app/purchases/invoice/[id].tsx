@@ -13,11 +13,11 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { SummaryCard, SummaryRow } from "@/components/ui/summary-card";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import { cancelPurchase, getPurchase } from "@/features/purchases/purchase-api";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
-import { formatMoney } from "@/utils/money";
+import { formatMoney, formatSignedMoney } from "@/utils/money";
 import { formatCrateBreakdown, formatDamageUnitLabel } from "@/utils/quantity";
 
 function hasPositiveValue(value: string) {
@@ -83,6 +83,7 @@ export default function SavedPurchase() {
   }, [loadPurchase, reload]));
 
   function refresh() {
+    invalidateScreenReads();
     setRefreshing(true);
     setReload(value => value + 1);
   }
@@ -124,6 +125,10 @@ export default function SavedPurchase() {
   const displayNumber = result.supplierInvoiceNumber ?? result.invoiceNumber;
   const itemCount = result.suppliers.reduce((sum, supplier) => sum + supplier.items.length, 0);
   const showDiscount = result.discountTotalMinor !== null && result.discountTotalMinor > 0;
+  const showTd1 = result.tradeDiscount1TotalMinor > 0;
+  const showTd2 = result.tradeDiscount2TotalMinor > 0;
+  const showRoundOff = result.roundOffTotalMinor !== 0;
+  const subTotalMinor = result.netTotalMinor !== null ? result.netTotalMinor - result.roundOffTotalMinor : null;
   const isCancelled = result.status === "cancelled";
   const isFinalized = result.status === "finalized";
   const cancellationEntry = result.auditLogs.find(entry => entry.action === "cancelled");
@@ -221,6 +226,17 @@ export default function SavedPurchase() {
               supplier.creditAppliedMinor > 0 ||
               supplier.creditEarnedMinor > 0 ||
               supplier.creditBalanceMinor !== null;
+            const hasAdjustments =
+              supplier.tradeDiscount1Minor > 0 ||
+              supplier.tradeDiscount2Minor > 0 ||
+              supplier.roundOffMinor !== 0;
+            const supplierLineNet =
+              supplier.netTotalMinor !== null
+                ? supplier.netTotalMinor + supplier.tradeDiscount1Minor + supplier.tradeDiscount2Minor - supplier.roundOffMinor
+                : null;
+            const supplierSubTotal =
+              supplier.netTotalMinor !== null ? supplier.netTotalMinor - supplier.roundOffMinor : null;
+            const showSupplierBreakdown = hasCredits || hasAdjustments;
             return (
               <View
                 key={supplier.supplierId ?? supplier.supplierName}
@@ -313,8 +329,35 @@ export default function SavedPurchase() {
 
                 {/* Supplier subtotal footer */}
                 <View className="gap-2 border-t border-line bg-surface px-4 py-4 dark:border-line-dark dark:bg-surface-dark">
-                  {hasCredits && supplier.netTotalMinor !== null ? (
-                    <SummaryRow label="Subtotal" value={formatMoney(supplier.netTotalMinor)} />
+                  {showSupplierBreakdown && supplierLineNet !== null ? (
+                    <SummaryRow label="Subtotal" value={formatMoney(supplierLineNet)} />
+                  ) : null}
+                  {supplier.tradeDiscount1Minor > 0 ? (
+                    <SummaryRow
+                      label="Trade Discount (1)"
+                      value={`−${formatMoney(supplier.tradeDiscount1Minor)}`}
+                      tone="accent"
+                    />
+                  ) : null}
+                  {supplier.tradeDiscount2Minor > 0 ? (
+                    <SummaryRow
+                      label="Trade Discount (2)"
+                      value={`−${formatMoney(supplier.tradeDiscount2Minor)}`}
+                      tone="accent"
+                    />
+                  ) : null}
+                  {supplier.roundOffMinor !== 0 && supplierSubTotal !== null ? (
+                    <>
+                      <SummaryRow label="Sub total" value={formatMoney(supplierSubTotal)} />
+                      <SummaryRow
+                        label="Round off (R/O)"
+                        value={formatSignedMoney(supplier.roundOffMinor)}
+                        tone={supplier.roundOffMinor < 0 ? "accent" : "muted"}
+                      />
+                    </>
+                  ) : null}
+                  {hasCredits && hasAdjustments && supplier.netTotalMinor !== null ? (
+                    <SummaryRow label="Invoice total" value={formatMoney(supplier.netTotalMinor)} />
                   ) : null}
                   {supplier.creditAppliedMinor > 0 ? (
                     <SummaryRow
@@ -339,7 +382,7 @@ export default function SavedPurchase() {
                   ) : null}
                   <View
                     className={`flex-row items-center justify-between gap-4 ${
-                      hasCredits ? "border-t border-line pt-2 dark:border-line-dark" : ""
+                      showSupplierBreakdown ? "border-t border-line pt-2 dark:border-line-dark" : ""
                     }`}
                   >
                     <Text className="text-body font-bold text-ink dark:text-ink-dark">
@@ -410,6 +453,30 @@ export default function SavedPurchase() {
               value={`−${formatMoney(result.discountTotalMinor!)}`}
               tone="accent"
             />
+          ) : null}
+          {showTd1 ? (
+            <SummaryRow
+              label="Trade Discount (1)"
+              value={`−${formatMoney(result.tradeDiscount1TotalMinor)}`}
+              tone="accent"
+            />
+          ) : null}
+          {showTd2 ? (
+            <SummaryRow
+              label="Trade Discount (2)"
+              value={`−${formatMoney(result.tradeDiscount2TotalMinor)}`}
+              tone="accent"
+            />
+          ) : null}
+          {showRoundOff && subTotalMinor !== null ? (
+            <>
+              <SummaryRow label="Sub total" value={formatMoney(subTotalMinor)} />
+              <SummaryRow
+                label="Round off (R/O)"
+                value={formatSignedMoney(result.roundOffTotalMinor)}
+                tone={result.roundOffTotalMinor < 0 ? "accent" : "muted"}
+              />
+            </>
           ) : null}
           {result.netTotalMinor !== null ? (
             <SummaryRow label="Invoice total" value={formatMoney(result.netTotalMinor)} />

@@ -239,7 +239,10 @@ async function existingCreateResult(input: DamageHandoverCreateInput, session?: 
 export async function listPendingDamage(options: PendingDamageListOptions) {
   const filter: Record<string, unknown> = {
     status: "finalized",
-    items: { $elemMatch: { damagedQuantity: { $gt: Types.Decimal128.fromString("0") } } },
+    items: { $elemMatch: {
+      damagedQuantity: { $gt: Types.Decimal128.fromString("0") },
+      ...(options.productId ? { productId: new Types.ObjectId(options.productId) } : {}),
+    } },
   };
   if (options.driverId) filter.driverId = new Types.ObjectId(options.driverId);
   if (options.startDate || options.endDate) {
@@ -273,6 +276,8 @@ export async function listPendingDamage(options: PendingDamageListOptions) {
     remainingQuantity: string;
     damageReturnAmountMinor: number;
   }[] = [];
+  let total = 0;
+  const start = (options.page - 1) * options.limit;
 
   for (const sale of sales) {
     for (const line of sale.items) {
@@ -282,6 +287,8 @@ export async function listPendingDamage(options: PendingDamageListOptions) {
       const key = `${sale._id.toString()}:${line.productId.toString()}`;
       const handedOverQuantity = handedOverMap.get(key) ?? "0";
       if (compareDecimals(handedOverQuantity, damagedQuantity) >= 0) continue;
+      const index = total++;
+      if (index < start || pending.length >= options.limit) continue;
       const remainingQuantity = subtractDecimals(
         damagedQuantity,
         handedOverQuantity,
@@ -306,10 +313,8 @@ export async function listPendingDamage(options: PendingDamageListOptions) {
     }
   }
 
-  const total = pending.length;
-  const start = (options.page - 1) * options.limit;
   return {
-    data: pending.slice(start, start + options.limit),
+    data: pending,
     pagination: {
       page: options.page,
       limit: options.limit,
@@ -352,6 +357,12 @@ export async function listDamageHandovers(options: DamageHandoverListOptions) {
 
 export async function getDamageHandover(id: string) {
   const record = await DamageHandover.findById(new Types.ObjectId(id)).lean<DamageHandoverLean>();
+  if (!record) throw new ApiError(404, "NOT_FOUND", "Damage handover not found.");
+  return serializeDetail(record);
+}
+
+export async function getDamageHandoverByRequest(key: string) {
+  const record = await DamageHandover.findOne({ idempotencyKey: key }).lean<DamageHandoverLean>();
   if (!record) throw new ApiError(404, "NOT_FOUND", "Damage handover not found.");
   return serializeDetail(record);
 }

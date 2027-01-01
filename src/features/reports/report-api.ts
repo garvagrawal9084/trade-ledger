@@ -1,4 +1,4 @@
-import { apiRequest, ApiError, readObject } from "@/services/api";
+import { apiScreenRead, ApiError, readObject } from "@/services/api";
 import { decodeDailyReport, type DailyReport } from "@/features/dashboard/daily-report";
 import { readPurchaseDetail, type PurchaseDetail } from "@/features/purchases/purchase-api";
 import { readDriverSaleDetail, type DriverSaleDetail } from "@/features/sales/driver-sale-api";
@@ -42,19 +42,19 @@ function readBreakdowns(data: Record<string, unknown>): Breakdowns {
   };
 }
 export function getDetailedReport(mode: ReportMode, date: string, signal?: AbortSignal): Promise<DetailedReport> {
-  return apiRequest(`/reports/${mode}?businessDate=${encodeURIComponent(date)}`, payload => {
+  return apiScreenRead(`/reports/${mode}?businessDate=${encodeURIComponent(date)}`, payload => {
     const data = readObject(readObject(payload).data);
     const summary = decodeDailyReport(payload);
     if (summary.businessDate !== date) return invalid();
     return { summary, ...readBreakdowns(data), invoices: list(data.invoices, readPurchaseDetail), dispatches: list(data.dispatches, readDriverSaleDetail),
       receipts: list(data.receipts, row => ({ id: string(row.id), businessDate: string(row.businessDate), receiptNumber: string(row.receiptNumber), supplierName: nullableString(row.supplierName), amountMinor: minor(row.amountMinor) })) };
-  }, { signal });
+  }, signal);
 }
 export function getAnalytics(startDate: string, endDate: string, signal?: AbortSignal): Promise<Analytics> {
-  return apiRequest(`/analytics?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`, payload => {
+  return apiScreenRead(`/analytics?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`, payload => {
     const data = readObject(readObject(payload).data);
     if (data.startDate !== startDate || data.endDate !== endDate) return invalid();
     return { startDate, endDate, summary: decodeDailyReport({ data: data.summary }), ...readBreakdowns(data),
       daily: list(data.daily, row => ({ businessDate: string(row.businessDate), netPurchasesMinor: minor(row.netPurchasesMinor), netSalesMinor: minor(row.netSalesMinor), paymentsMinor: minor(row.paymentsMinor), outstandingMinor: minor(row.outstandingMinor), pendingMinor: minor(row.pendingMinor) })) };
-  }, { signal });
+  }, signal);
 }

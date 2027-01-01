@@ -6,7 +6,7 @@ import { BottomActionBar } from "@/components/ui/bottom-action-bar";
 import { StatePanel } from "@/components/ui/state-panel";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import { getPurchase, type PurchaseDetail } from "@/features/purchases/purchase-api";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 import { cacheStorage } from "@/services/cache-storage";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
@@ -60,6 +60,7 @@ export function PurchasePrintScreen({ invoiceId }: Props) {
   );
 
   const load = useCallback(() => {
+    invalidateScreenReads();
     setLoadError(null);
     setReload(value => value + 1);
   }, []);

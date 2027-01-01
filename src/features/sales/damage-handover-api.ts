@@ -1,4 +1,5 @@
-import { apiRequest, ApiError, readObject } from "@/services/api";
+import { apiRequest, apiSave, apiScreenRead, ApiError, readObject } from "@/services/api";
+import { confirmVersionedRecord, hasMatchingAudit, matchesSavedFields } from "@/services/save-confirmation";
 
 export type DamageHandoverStatus = "recorded" | "cancelled";
 
@@ -214,6 +215,7 @@ export function listPendingDamage(
   page = 1,
   options: { limit?: number; driverId?: string; productId?: string; startDate?: string; endDate?: string } = {},
   signal?: AbortSignal,
+  screenCache = false,
 ) {
   const params = new URLSearchParams({ page: String(page), limit: String(options.limit ?? 50) });
   if (options.driverId) params.set("driverId", options.driverId);
@@ -232,7 +234,7 @@ export function listPendingDamage(
       total: pagination.total,
       totalPages: pagination.totalPages,
     };
-  }, { signal });
+  }, { signal, screenCache });
 }
 
 export function listDamageHandovers(
@@ -246,7 +248,7 @@ export function listDamageHandovers(
   if (options.startDate) params.set("startDate", options.startDate);
   if (options.endDate) params.set("endDate", options.endDate);
 
-  return apiRequest(`/damage-handovers?${params.toString()}`, payload => {
+  return apiScreenRead(`/damage-handovers?${params.toString()}`, payload => {
     const result = readObject(payload);
     const pagination = readObject(result.pagination);
     if (!Array.isArray(result.data) || typeof pagination.totalPages !== "number") {
@@ -256,13 +258,13 @@ export function listDamageHandovers(
       data: result.data.map(readSummary),
       totalPages: pagination.totalPages,
     };
-  }, { signal });
+  }, signal);
 }
 
 export function getDamageHandover(id: string, signal?: AbortSignal): Promise<DamageHandoverDetail> {
-  return apiRequest(`/damage-handovers/${encodeURIComponent(id)}`, payload => {
+  return apiScreenRead(`/damage-handovers/${encodeURIComponent(id)}`, payload => {
     return readDetail(readObject(payload).data);
-  }, { signal });
+  }, signal);
 }
 
 export function createDamageHandover(input: {
@@ -273,8 +275,14 @@ export function createDamageHandover(input: {
   notes: string;
   items: { driverSaleId: string; productId: string; quantity: string; creditMinor: number }[];
 }): Promise<DamageHandoverDetail> {
-  return apiRequest("/damage-handovers", payload => readDetail(readObject(payload).data), {
+  const expected = {
+    status: "recorded", version: 0, businessDate: input.businessDate, supplierId: input.supplierId,
+    reference: input.reference.trim() || null, notes: input.notes.trim() || null, items: input.items,
+  };
+  return apiSave("/damage-handovers", payload => readDetail(readObject(payload).data), {
     method: "POST",
+    retrySafe: true,
+    confirmOnConflict: false,
     body: {
       businessDate: input.businessDate,
       supplierId: input.supplierId,
@@ -283,14 +291,25 @@ export function createDamageHandover(input: {
       ...(input.notes.trim() ? { notes: input.notes.trim() } : {}),
       items: input.items,
     },
+    confirmation: {
+      path: `/damage-handovers/by-request/${encodeURIComponent(input.idempotencyKey)}`,
+      check: record => matchesSavedFields(record, expected) ? record : null,
+    },
   });
 }
 
 export function cancelDamageHandover(id: string, reason: string, version?: number): Promise<DamageHandoverDetail> {
-  return apiRequest(`/damage-handovers/${encodeURIComponent(id)}/cancel`, payload => {
+  const path = `/damage-handovers/${encodeURIComponent(id)}`;
+  return apiSave(`${path}/cancel`, payload => {
     return readDetail(readObject(payload).data);
   }, {
     method: "POST",
+    retrySafe: true,
     body: { reason, ...(version === undefined ? {} : { version }) },
+    confirmation: {
+      path,
+      check: record => confirmVersionedRecord(record, id, version,
+        record.status === "cancelled" && hasMatchingAudit(record, "cancelled", reason.trim(), version)),
+    },
   });
 }

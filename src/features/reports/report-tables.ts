@@ -2,7 +2,7 @@ import type { Href } from "expo-router";
 import { formatSignedMoneyDelta, formatUnitLabel, type DailyReport } from "@/features/dashboard/daily-report";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import { formatLessDetail } from "@/features/printing/purchase-invoice-html";
-import { formatMoney } from "@/utils/money";
+import { formatMoney, formatSignedMoney } from "@/utils/money";
 import type { Breakdowns, DetailedReport, ReportMode, SalesBreakdown, TrendDay } from "./report-api";
 
 export type TableRow = { cells: string[]; href?: Href; date?: string };
@@ -15,6 +15,8 @@ export function summaryTables(report: DailyReport, mode: ReportMode): TableData[
   const tables: TableData[] = [];
   if (mode !== "sales") tables.push({ title: "Purchase totals", columns: ["Metric", "Amount"], rows: [
     row("Gross purchases", amount(p.grossTotalMinor)), row("Company LESS", amount(p.discountTotalMinor)),
+    ...(p.tradeDiscountTotalMinor > 0 ? [row("Trade discounts", `−${amount(p.tradeDiscountTotalMinor)}`)] : []),
+    ...(p.roundOffTotalMinor !== 0 ? [row("Round off (R/O)", formatSignedMoney(p.roundOffTotalMinor))] : []),
     row("Damage deductions", amount(p.damageDeductionTotalMinor)), row("Net purchases", amount(p.netTotalMinor)),
     row("Damage credits earned", amount(p.damageCreditEarnedMinor)), row("Prior credit applied", amount(p.priorCreditAppliedMinor)),
     row("Payable after credit", amount(p.payableTotalMinor)), row("Paid against these invoices", amount(p.paidAgainstDateMinor)), row("Current outstanding on these invoices", amount(p.outstandingAgainstDateMinor)),

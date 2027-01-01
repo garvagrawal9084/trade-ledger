@@ -17,7 +17,15 @@ function previousProductValidator(validator: ReturnType<typeof createCollectionV
 }
 
 function previousPurchaseValidators(validator: ReturnType<typeof createCollectionValidator>) {
-  const withoutCrateFields = structuredClone(validator);
+  const withoutTradeDiscountsAndRoundOff = structuredClone(validator);
+  delete withoutTradeDiscountsAndRoundOff.$jsonSchema.properties?.tradeDiscount1TotalMinor;
+  delete withoutTradeDiscountsAndRoundOff.$jsonSchema.properties?.tradeDiscount2TotalMinor;
+  delete withoutTradeDiscountsAndRoundOff.$jsonSchema.properties?.roundOffTotalMinor;
+  delete withoutTradeDiscountsAndRoundOff.$jsonSchema.properties?.suppliers?.items?.properties?.tradeDiscount1Minor;
+  delete withoutTradeDiscountsAndRoundOff.$jsonSchema.properties?.suppliers?.items?.properties?.tradeDiscount2Minor;
+  delete withoutTradeDiscountsAndRoundOff.$jsonSchema.properties?.suppliers?.items?.properties?.roundOffMinor;
+
+  const withoutCrateFields = structuredClone(withoutTradeDiscountsAndRoundOff);
   delete withoutCrateFields.$jsonSchema.properties?.items?.items?.properties?.piecesPerCrate;
   delete withoutCrateFields.$jsonSchema.properties?.items?.items?.properties?.crateCount;
   delete withoutCrateFields.$jsonSchema.properties?.items?.items?.properties?.loosePieces;
@@ -26,7 +34,7 @@ function previousPurchaseValidators(validator: ReturnType<typeof createCollectio
   delete withoutSupplierGroups.$jsonSchema.properties?.suppliers;
   delete withoutSupplierGroups.$jsonSchema.properties?.items?.items?.properties?.supplierId;
 
-  return [withoutCrateFields, withoutSupplierGroups];
+  return [withoutTradeDiscountsAndRoundOff, withoutCrateFields, withoutSupplierGroups];
 }
 
 function previousDriverSaleValidators(validator: ReturnType<typeof createCollectionValidator>) {

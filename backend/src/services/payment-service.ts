@@ -187,18 +187,17 @@ async function existingPaymentResult(input: PaymentInput, session?: mongoose.Cli
 
 export async function getOutstandingForSupplier(supplierId: string) {
   const supplierObjectId = new Types.ObjectId(supplierId);
-  const supplier = await Supplier.findById(supplierObjectId).lean<{ _id: Types.ObjectId; name: string; active: boolean }>();
+  const [supplier, purchases] = await Promise.all([
+    Supplier.findById(supplierObjectId).lean<{ _id: Types.ObjectId; name: string; active: boolean }>(),
+    Purchase.find({
+      status: "finalized",
+      $or: [
+        { supplierId: supplierObjectId },
+        { "suppliers.supplierId": supplierObjectId },
+      ],
+    }).sort({ businessDate: 1, createdAt: 1, _id: 1 }).lean<PurchaseLean[]>(),
+  ]);
   if (!supplier) throw new ApiError(404, "NOT_FOUND", "Supplier not found.");
-
-  const purchases = await Purchase.find({
-    status: "finalized",
-    $or: [
-      { supplierId: supplierObjectId },
-      { "suppliers.supplierId": supplierObjectId },
-    ],
-  })
-    .sort({ businessDate: 1, createdAt: 1, _id: 1 })
-    .lean<PurchaseLean[]>();
 
   if (!purchases.length) {
     return {
@@ -297,6 +296,12 @@ export async function listPayments(options: PaymentListOptions) {
 
 export async function getPayment(id: string) {
   const payment = await Payment.findById(new Types.ObjectId(id)).lean<PaymentLean>();
+  if (!payment) throw new ApiError(404, "NOT_FOUND", "Payment receipt not found.");
+  return enrichPayment(payment);
+}
+
+export async function getPaymentByRequest(key: string) {
+  const payment = await Payment.findOne({ idempotencyKey: key }).lean<PaymentLean>();
   if (!payment) throw new ApiError(404, "NOT_FOUND", "Payment receipt not found.");
   return enrichPayment(payment);
 }

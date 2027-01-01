@@ -4,7 +4,7 @@ import { AuditLog, Counter, Payment, Product, Purchase, PurchaseCredit, Supplier
 import { decimalAtMost, decimalsAddTo, isNonnegativeDecimal } from "../models/fields.ts";
 import { ApiError, invalidInput } from "../utils/api-error.ts";
 import { computeOutstandingMinor, isValidBusinessDate, isValidObjectId } from "../utils/payment-validation.ts";
-import { calculatePurchaseLine, sumMinorAmounts } from "../utils/purchase-calculation.ts";
+import { calculatePurchaseLine, calculateSupplierInvoiceTotals, sumMinorAmounts, sumSignedMinorAmounts } from "../utils/purchase-calculation.ts";
 import { parseRecordId, readDiscount, type DiscountInput } from "../validators/master-data.ts";
 
 function object(value: unknown) {
@@ -14,6 +14,17 @@ function object(value: unknown) {
 
 function money(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw invalidInput("Enter a nonnegative amount in minor units.");
+  return value;
+}
+
+function optionalMoney(value: unknown) {
+  if (value === undefined || value === null) return 0;
+  return money(value);
+}
+
+function optionalSignedMoney(value: unknown) {
+  if (value === undefined || value === null) return 0;
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) throw invalidInput("Enter a valid adjustment amount in minor units.");
   return value;
 }
 
@@ -158,7 +169,9 @@ export function parsePurchaseListOptions(query: unknown): PurchaseListOptions {
 export function parsePurchaseInput(body: unknown) {
   const input = object(body);
   const legacy = !Object.hasOwn(input, "suppliers");
-  const allowed = legacy ? ["businessDate", "supplierId", "supplierInvoiceNumber", "idempotencyKey", "creditAppliedMinor", "items"] : ["businessDate", "idempotencyKey", "supplierInvoiceNumber", "suppliers"];
+  const allowed = legacy
+    ? ["businessDate", "supplierId", "supplierInvoiceNumber", "idempotencyKey", "creditAppliedMinor", "tradeDiscount1Minor", "tradeDiscount2Minor", "roundOffMinor", "items"]
+    : ["businessDate", "idempotencyKey", "supplierInvoiceNumber", "suppliers"];
   if (Object.keys(input).some(key => !allowed.includes(key))) throw invalidInput("Unknown purchase field.");
   const businessDate = input.businessDate;
   if (typeof businessDate !== "string" || !isValidBusinessDate(businessDate)) throw invalidInput("Enter a valid purchase date.");
@@ -229,7 +242,7 @@ export function parsePurchaseCancelInput(body: unknown): PurchaseCancelInput {
 
 function parseSupplierPurchase(value: unknown, legacy: boolean) {
   const input = object(value);
-  if (!legacy && Object.keys(input).some(key => !["supplierId", "supplierInvoiceNumber", "creditAppliedMinor", "items"].includes(key))) throw invalidInput("Unknown supplier purchase field.");
+  if (!legacy && Object.keys(input).some(key => !["supplierId", "supplierInvoiceNumber", "creditAppliedMinor", "tradeDiscount1Minor", "tradeDiscount2Minor", "roundOffMinor", "items"].includes(key))) throw invalidInput("Unknown supplier purchase field.");
   if (input.supplierInvoiceNumber !== undefined && typeof input.supplierInvoiceNumber !== "string") throw invalidInput("Enter a valid supplier invoice reference.");
   if (!Array.isArray(input.items) || !input.items.length) throw invalidInput("Add at least one product for each supplier.");
 
@@ -288,7 +301,15 @@ function parseSupplierPurchase(value: unknown, legacy: boolean) {
   });
   if (new Set(items.map(item => item.productId.toLowerCase())).size !== items.length) throw invalidInput("A product can appear only once per supplier.");
   const supplierId = parseRecordId(input.supplierId);
-  return { supplierId: legacy ? supplierId : supplierId.toLowerCase(), supplierInvoiceNumber: String(input.supplierInvoiceNumber ?? "").trim(), creditAppliedMinor: money(input.creditAppliedMinor), items };
+  return {
+    supplierId: legacy ? supplierId : supplierId.toLowerCase(),
+    supplierInvoiceNumber: String(input.supplierInvoiceNumber ?? "").trim(),
+    creditAppliedMinor: money(input.creditAppliedMinor),
+    tradeDiscount1Minor: optionalMoney(input.tradeDiscount1Minor),
+    tradeDiscount2Minor: optionalMoney(input.tradeDiscount2Minor),
+    roundOffMinor: optionalSignedMoney(input.roundOffMinor),
+    items,
+  };
 }
 
 export async function getSupplierCreditBalance(supplierId: string) {
@@ -300,10 +321,20 @@ type PurchaseDocument = InstanceType<typeof Purchase>;
 type CreditDocument = InstanceType<typeof PurchaseCredit>;
 type SupplierPurchaseInput = ReturnType<typeof parseSupplierPurchase>;
 type PurchaseSnapshotSource = {
-  suppliers?: { supplierId: Types.ObjectId; supplierName: string; supplierInvoiceNumber?: string | null }[] | null;
+  suppliers?: {
+    supplierId: Types.ObjectId;
+    supplierName: string;
+    supplierInvoiceNumber?: string | null;
+    tradeDiscount1Minor?: number | null;
+    tradeDiscount2Minor?: number | null;
+    roundOffMinor?: number | null;
+  }[] | null;
   supplierId?: Types.ObjectId | null;
   supplierName: string;
   supplierInvoiceNumber?: string | null;
+  tradeDiscount1TotalMinor?: number | null;
+  tradeDiscount2TotalMinor?: number | null;
+  roundOffTotalMinor?: number | null;
 };
 type PurchaseListRow = PurchaseSnapshotSource & {
   _id: Types.ObjectId;
@@ -323,6 +354,9 @@ type PurchaseDetailLean = PurchaseSnapshotSource & {
   grossTotalMinor: number | null;
   damageTotalMinor?: number | null;
   discountTotalMinor: number | null;
+  tradeDiscount1TotalMinor?: number | null;
+  tradeDiscount2TotalMinor?: number | null;
+  roundOffTotalMinor?: number | null;
   netTotalMinor: number | null;
   __v?: number;
   items: {
@@ -372,8 +406,20 @@ function creditTotals(credits: Pick<CreditLean, "earnedMinor" | "appliedMinor" |
 
 function supplierSnapshots(purchase: PurchaseSnapshotSource) {
   return purchase.suppliers?.length ? purchase.suppliers.map(supplier => ({
-    supplierId: supplier.supplierId.toString(), supplierName: supplier.supplierName, supplierInvoiceNumber: supplier.supplierInvoiceNumber ?? null,
-  })) : [{ supplierId: purchase.supplierId?.toString() ?? null, supplierName: purchase.supplierName, supplierInvoiceNumber: purchase.supplierInvoiceNumber ?? null }];
+    supplierId: supplier.supplierId.toString(),
+    supplierName: supplier.supplierName,
+    supplierInvoiceNumber: supplier.supplierInvoiceNumber ?? null,
+    tradeDiscount1Minor: supplier.tradeDiscount1Minor ?? 0,
+    tradeDiscount2Minor: supplier.tradeDiscount2Minor ?? 0,
+    roundOffMinor: supplier.roundOffMinor ?? 0,
+  })) : [{
+    supplierId: purchase.supplierId?.toString() ?? null,
+    supplierName: purchase.supplierName,
+    supplierInvoiceNumber: purchase.supplierInvoiceNumber ?? null,
+    tradeDiscount1Minor: purchase.tradeDiscount1TotalMinor ?? 0,
+    tradeDiscount2Minor: purchase.tradeDiscount2TotalMinor ?? 0,
+    roundOffMinor: purchase.roundOffTotalMinor ?? 0,
+  }];
 }
 
 type PurchasePaymentLean = {
@@ -520,6 +566,12 @@ export async function getPurchase(id: string) {
   return serializePurchase(purchase, credits, recordedPayments, auditEntries);
 }
 
+export async function getPurchaseByRequest(key: string) {
+  const record = await Purchase.findOne({ idempotencyKey: key }).select("_id").lean<{ _id: Types.ObjectId }>();
+  if (!record) throw new ApiError(404, "NOT_FOUND", "Purchase invoice not found.");
+  return getPurchase(record._id.toString());
+}
+
 function serializePurchase(
   purchase: PurchaseDetailLean,
   credits: CreditLean[],
@@ -541,7 +593,15 @@ function serializePurchase(
         damageDeductionMinor: line.damageDeductionMinor ?? null,
         discountAmountMinor: line.discountAmountMinor, totalAmountMinor: line.totalAmountMinor,
         damageCreditMinor: credit?.lines.find(item => item.productId.equals(line.productId))?.creditMinor ?? 0 }));
-    const netTotalMinor = items.some(line => line.totalAmountMinor == null) ? null : sumMinorAmounts(items.map(line => line.totalAmountMinor!));
+    const lineNetTotalMinor = items.some(line => line.totalAmountMinor == null) ? null : sumMinorAmounts(items.map(line => line.totalAmountMinor!));
+    const netTotalMinor = lineNetTotalMinor === null
+      ? null
+      : calculateSupplierInvoiceTotals(
+        lineNetTotalMinor,
+        supplier.tradeDiscount1Minor,
+        supplier.tradeDiscount2Minor,
+        supplier.roundOffMinor,
+      ).netTotalMinor;
     const payableMinor = credit?.payableMinor ?? netTotalMinor;
     const supplierPayments = recordedPayments.filter(payment => payment.supplierId?.toString() === supplier.supplierId);
     const paidMinor = sumAllocatedMinor(supplierPayments, purchaseId);
@@ -565,7 +625,11 @@ function serializePurchase(
   return {
     id: purchase._id.toString(), invoiceNumber: purchase.invoiceNumber, businessDate: purchase.businessDate, supplierName: purchase.supplierName,
     supplierCount: suppliers.length, supplierInvoiceNumber: purchase.supplierInvoiceNumber ?? null, status: purchase.status,
-    grossTotalMinor: purchase.grossTotalMinor, damageTotalMinor: purchase.damageTotalMinor ?? null, discountTotalMinor: purchase.discountTotalMinor, netTotalMinor: purchase.netTotalMinor,
+    grossTotalMinor: purchase.grossTotalMinor, damageTotalMinor: purchase.damageTotalMinor ?? null, discountTotalMinor: purchase.discountTotalMinor,
+    tradeDiscount1TotalMinor: purchase.tradeDiscount1TotalMinor ?? 0,
+    tradeDiscount2TotalMinor: purchase.tradeDiscount2TotalMinor ?? 0,
+    roundOffTotalMinor: purchase.roundOffTotalMinor ?? 0,
+    netTotalMinor: purchase.netTotalMinor,
     currency: purchase.currency ?? "INR",
     version: purchase.__v ?? 0,
     payableMinor, paidMinor, outstandingMinor, creditEarnedMinor: totals.creditEarnedMinor,
@@ -607,7 +671,11 @@ function formatPurchaseResult(purchase: PurchaseDocument, credits: CreditDocumen
   const suppliers = supplierSnapshots(purchase);
   return { id: purchase.id, invoiceNumber: purchase.invoiceNumber, supplierInvoiceNumber: purchase.supplierInvoiceNumber ?? null,
     businessDate: purchase.businessDate, supplierName: purchase.supplierName,
-    grossTotalMinor: purchase.grossTotalMinor, damageTotalMinor: purchase.damageTotalMinor ?? null, discountTotalMinor: purchase.discountTotalMinor, netTotalMinor: purchase.netTotalMinor,
+    grossTotalMinor: purchase.grossTotalMinor, damageTotalMinor: purchase.damageTotalMinor ?? null, discountTotalMinor: purchase.discountTotalMinor,
+    tradeDiscount1TotalMinor: purchase.tradeDiscount1TotalMinor ?? 0,
+    tradeDiscount2TotalMinor: purchase.tradeDiscount2TotalMinor ?? 0,
+    roundOffTotalMinor: purchase.roundOffTotalMinor ?? 0,
+    netTotalMinor: purchase.netTotalMinor,
     currency: purchase.currency ?? "INR",
     ...creditTotals(credits), suppliers: suppliers.map(supplier => {
       const credit = credits.find(item => item.supplierId.toString() === supplier.supplierId)!;
@@ -649,19 +717,32 @@ async function existingResult(key: string, fingerprint: string, session?: mongoo
 }
 
 function makeFingerprint(input: ReturnType<typeof parsePurchaseInput>) {
-  const suppliers = input.suppliers.map(supplier => ({ ...supplier, items: supplier.items.map(line => {
-    const base = { ...line,
-      quantity: line.quantity?.toString() ?? null, damagedQuantity: line.damagedQuantity.toString(), less: discountJson(line.less) };
-    if (line.crateCount === null) {
-      const { crateCount: _crateCount, loosePieces: _loosePieces, ...legacyLine } = base;
-      return legacyLine;
-    }
-    return base;
-  }) }));
+  const suppliers = input.suppliers.map(supplier => {
+    const adjustments = {
+      ...(supplier.tradeDiscount1Minor ? { tradeDiscount1Minor: supplier.tradeDiscount1Minor } : {}),
+      ...(supplier.tradeDiscount2Minor ? { tradeDiscount2Minor: supplier.tradeDiscount2Minor } : {}),
+      ...(supplier.roundOffMinor ? { roundOffMinor: supplier.roundOffMinor } : {}),
+    };
+    const { tradeDiscount1Minor: _td1, tradeDiscount2Minor: _td2, roundOffMinor: _ro, ...baseSupplier } = supplier;
+    return { ...baseSupplier, ...adjustments, items: supplier.items.map(line => {
+      const base = { ...line,
+        quantity: line.quantity?.toString() ?? null, damagedQuantity: line.damagedQuantity.toString(), less: discountJson(line.less) };
+      if (line.crateCount === null) {
+        const { crateCount: _crateCount, loosePieces: _loosePieces, ...legacyLine } = base;
+        return legacyLine;
+      }
+      return base;
+    }) };
+  });
   // Existing single-supplier requests must retain their original idempotency fingerprint.
-  const body = input.legacy ? { businessDate: input.businessDate, supplierId: suppliers[0].supplierId,
-    supplierInvoiceNumber: suppliers[0].supplierInvoiceNumber, idempotencyKey: input.idempotencyKey,
-    creditAppliedMinor: suppliers[0].creditAppliedMinor, items: suppliers[0].items }
+  const first = suppliers[0];
+  const body = input.legacy ? { businessDate: input.businessDate, supplierId: first.supplierId,
+    supplierInvoiceNumber: first.supplierInvoiceNumber, idempotencyKey: input.idempotencyKey,
+    creditAppliedMinor: first.creditAppliedMinor,
+    ...(first.tradeDiscount1Minor ? { tradeDiscount1Minor: first.tradeDiscount1Minor } : {}),
+    ...(first.tradeDiscount2Minor ? { tradeDiscount2Minor: first.tradeDiscount2Minor } : {}),
+    ...(first.roundOffMinor ? { roundOffMinor: first.roundOffMinor } : {}),
+    items: first.items }
     : { businessDate: input.businessDate, idempotencyKey: input.idempotencyKey,
       ...(input.supplierInvoiceNumber ? { supplierInvoiceNumber: input.supplierInvoiceNumber } : {}), suppliers };
   return createHash("sha256").update(JSON.stringify(body)).digest("hex");
@@ -793,7 +874,19 @@ async function prepareSuppliers(inputs: SupplierPurchaseInput[], session: mongoo
     });
     const gross = sumMinorAmounts(lines.map(line => line.grossAmountMinor));
     const discount = sumMinorAmounts(lines.map(line => line.discountAmountMinor));
-    const net = sumMinorAmounts(lines.map(line => line.totalAmountMinor));
+    const lineNet = sumMinorAmounts(lines.map(line => line.totalAmountMinor));
+    let adjusted: ReturnType<typeof calculateSupplierInvoiceTotals>;
+    try {
+      adjusted = calculateSupplierInvoiceTotals(
+        lineNet,
+        input.tradeDiscount1Minor,
+        input.tradeDiscount2Minor,
+        input.roundOffMinor,
+      );
+    } catch (error) {
+      throw invalidInput(error instanceof Error ? error.message : `Invalid invoice adjustments for ${supplier.name}.`);
+    }
+    const net = adjusted.netTotalMinor;
     const earned = sumMinorAmounts(input.items.map(line => line.damageCreditMinor));
     const account = accountMap.get(supplierKey);
     const prior = account?.balanceMinor ?? 0;
@@ -806,8 +899,19 @@ async function prepareSuppliers(inputs: SupplierPurchaseInput[], session: mongoo
     } else if (balance !== prior) {
       balanceOps.push({ updateOne: { filter: { _id: supplier._id }, update: { $set: { balanceMinor: balance, updatedAt: now }, $inc: { __v: 1 } } } });
     }
-    return { supplier: { supplierId: supplier._id, supplierName: supplier.name, supplierInvoiceNumber: input.supplierInvoiceNumber || undefined },
-      lines, gross, discount, net, credit: { supplierId: supplier._id, earnedMinor: earned, appliedMinor: input.creditAppliedMinor,
+    return { supplier: {
+      supplierId: supplier._id,
+      supplierName: supplier.name,
+      supplierInvoiceNumber: input.supplierInvoiceNumber || undefined,
+      tradeDiscount1Minor: adjusted.tradeDiscount1Minor,
+      tradeDiscount2Minor: adjusted.tradeDiscount2Minor,
+      roundOffMinor: adjusted.roundOffMinor,
+    },
+      lines, gross, discount,
+      tradeDiscount1Minor: adjusted.tradeDiscount1Minor,
+      tradeDiscount2Minor: adjusted.tradeDiscount2Minor,
+      roundOffMinor: adjusted.roundOffMinor,
+      net, credit: { supplierId: supplier._id, earnedMinor: earned, appliedMinor: input.creditAppliedMinor,
         payableMinor: net - input.creditAppliedMinor, balanceAfterMinor: balance,
         lines: input.items.map(line => ({ productId: line.productId, creditMinor: line.damageCreditMinor })) } };
   });
@@ -835,7 +939,11 @@ export async function savePurchase(input: ReturnType<typeof parsePurchaseInput>)
         ...(input.legacy ? {} : { suppliers: groups.map(group => group.supplier) }),
         items: groups.flatMap(group => group.lines.map(line => input.legacy ? line : { ...line, supplierId: group.supplier.supplierId })),
         grossTotalMinor: sumMinorAmounts(groups.map(group => group.gross)), damageTotalMinor: 0,
-        discountTotalMinor: sumMinorAmounts(groups.map(group => group.discount)), netTotalMinor: sumMinorAmounts(groups.map(group => group.net)), status: "finalized" }], { session });
+        discountTotalMinor: sumMinorAmounts(groups.map(group => group.discount)),
+        tradeDiscount1TotalMinor: sumMinorAmounts(groups.map(group => group.tradeDiscount1Minor)),
+        tradeDiscount2TotalMinor: sumMinorAmounts(groups.map(group => group.tradeDiscount2Minor)),
+        roundOffTotalMinor: sumSignedMinorAmounts(groups.map(group => group.roundOffMinor)),
+        netTotalMinor: sumMinorAmounts(groups.map(group => group.net)), status: "finalized" }], { session });
       const credits = await PurchaseCredit.create(groups.map(group => ({ ...group.credit, purchaseId: purchase._id, requestFingerprint: fingerprint })), { session, ordered: true });
       return formatPurchaseResult(purchase, credits);
     });
@@ -1029,7 +1137,19 @@ export async function editPurchase(id: string, input: PurchaseEditInput) {
 
       const gross = sumMinorAmounts(lines.map(line => line.grossAmountMinor));
       const discount = sumMinorAmounts(lines.map(line => line.discountAmountMinor));
-      const net = sumMinorAmounts(lines.map(line => line.totalAmountMinor));
+      const lineNet = sumMinorAmounts(lines.map(line => line.totalAmountMinor));
+      let adjusted: ReturnType<typeof calculateSupplierInvoiceTotals>;
+      try {
+        adjusted = calculateSupplierInvoiceTotals(
+          lineNet,
+          group.tradeDiscount1Minor,
+          group.tradeDiscount2Minor,
+          group.roundOffMinor,
+        );
+      } catch (error) {
+        throw invalidInput(error instanceof Error ? error.message : `Invalid invoice adjustments for ${supplierName}.`);
+      }
+      const net = adjusted.netTotalMinor;
       const earned = sumMinorAmounts(group.items.map(line => line.damageCreditMinor));
       if (group.creditAppliedMinor > net) {
         throw invalidInput(`Applied credit exceeds the invoice amount for ${supplierName}.`);
@@ -1089,10 +1209,16 @@ export async function editPurchase(id: string, input: PurchaseEditInput) {
           supplierId: supplierObjectId,
           supplierName,
           supplierInvoiceNumber: group.supplierInvoiceNumber || existingSupplier?.supplierInvoiceNumber || undefined,
+          tradeDiscount1Minor: adjusted.tradeDiscount1Minor,
+          tradeDiscount2Minor: adjusted.tradeDiscount2Minor,
+          roundOffMinor: adjusted.roundOffMinor,
         },
         lines,
         gross,
         discount,
+        tradeDiscount1Minor: adjusted.tradeDiscount1Minor,
+        tradeDiscount2Minor: adjusted.tradeDiscount2Minor,
+        roundOffMinor: adjusted.roundOffMinor,
         net,
         earned,
         applied: group.creditAppliedMinor,
@@ -1160,7 +1286,11 @@ export async function editPurchase(id: string, input: PurchaseEditInput) {
     purchase.grossTotalMinor = sumMinorAmounts(groups.map(group => group.gross));
     purchase.damageTotalMinor = 0;
     purchase.discountTotalMinor = sumMinorAmounts(groups.map(group => group.discount));
+    purchase.tradeDiscount1TotalMinor = sumMinorAmounts(groups.map(group => group.tradeDiscount1Minor));
+    purchase.tradeDiscount2TotalMinor = sumMinorAmounts(groups.map(group => group.tradeDiscount2Minor));
+    purchase.roundOffTotalMinor = sumSignedMinorAmounts(groups.map(group => group.roundOffMinor));
     purchase.netTotalMinor = sumMinorAmounts(groups.map(group => group.net));
+    purchase.increment();
     await purchase.save({ session });
 
     await AuditLog.create(

@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 import { useLedgerStore } from "@/stores/ledger-store";
 
 export function useReport<T>(key: string, load: (signal: AbortSignal) => Promise<T>) {
@@ -19,5 +19,8 @@ export function useReport<T>(key: string, load: (signal: AbortSignal) => Promise
     return () => controller.abort();
   }, [key, load, requestVersion]));
   const current = state.key === key ? state : undefined;
-  return { data: current?.data, error: current?.error, loading: current?.requestVersion !== requestVersion || current.loading, refresh: () => setReload(value => value + 1) };
+  return { data: current?.data, error: current?.error, loading: current?.requestVersion !== requestVersion || current.loading, refresh: () => {
+    invalidateScreenReads();
+    setReload(value => value + 1);
+  } };
 }

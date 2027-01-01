@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 import { useLedgerStore } from "@/stores/ledger-store";
 import type { DailyReportResult } from "./daily-report";
 import { getDailyReport } from "./report-api";
@@ -48,6 +48,7 @@ export function useDailyReport() {
   const initialLoading = loading && current === null;
 
   const refresh = useCallback(() => {
+    invalidateScreenReads();
     setReload((value) => value + 1);
   }, []);
 

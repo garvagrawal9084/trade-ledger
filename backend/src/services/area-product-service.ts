@@ -5,6 +5,7 @@ import type { AreaProductListOptions } from "../validators/master-data.ts";
 
 type JoinedTerm = {
   _id: Types.ObjectId;
+  __v?: number;
   areaId: Types.ObjectId;
   productId: Types.ObjectId;
   salePriceMinor: number;
@@ -37,6 +38,7 @@ function serialize(term: JoinedTerm) {
     currency: term.product.currency,
     salePriceMinor: term.salePriceMinor,
     active: term.active,
+    version: term.__v ?? 0,
     createdAt: term.createdAt.toISOString(),
     updatedAt: term.updatedAt.toISOString(),
   };
@@ -105,9 +107,12 @@ export const areaProductService = {
     const term = await AreaProduct.create(fields);
     return get(term.id);
   },
-  async update(id: string, fields: Record<string, unknown>) {
+  async update(id: string, fields: Record<string, unknown>, expectedVersion?: number) {
     const term = await AreaProduct.findById(id);
     if (!term) throw new ApiError(404, "NOT_FOUND", "Area product pricing not found.");
+    if (expectedVersion !== undefined && (term.__v ?? 0) !== expectedVersion) {
+      throw new ApiError(409, "CONFLICT", "This pricing record changed. Refresh it and try again.");
+    }
     if (fields.active === true) await requireActiveReferences(term.productId, term.areaId);
     term.set(fields);
     await term.save();

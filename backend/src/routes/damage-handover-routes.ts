@@ -3,6 +3,7 @@ import {
   cancelDamageHandover,
   createDamageHandover,
   getDamageHandover,
+  getDamageHandoverByRequest,
   listDamageHandovers,
   listPendingDamage,
 } from "../services/damage-handover-service.ts";
@@ -13,7 +14,7 @@ import {
   parseDamageHandoverListOptions,
   parsePendingDamageListOptions,
 } from "../utils/damage-handover-validation.ts";
-import { parseRecordId } from "../validators/master-data.ts";
+import { parseRecordId, parseRequestKey } from "../validators/master-data.ts";
 
 export const damageHandoverRouter = Router();
 
@@ -23,6 +24,10 @@ damageHandoverRouter.get("/pending", async (request, response) => {
 
 damageHandoverRouter.get("/", async (request, response) => {
   response.json(await listDamageHandovers(parseDamageHandoverListOptions(request.query)));
+});
+
+damageHandoverRouter.get("/by-request/:key", async (request, response) => {
+  response.json({ data: await getDamageHandoverByRequest(parseRequestKey(request.params.key)) });
 });
 
 damageHandoverRouter.get("/:id", async (request, response) => {

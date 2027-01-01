@@ -9,9 +9,10 @@ const nextDay = "2027-01-01";
 const records: ReportRecords = {
   purchases: [{ id: "invoice", invoiceNumber: "PUR-1", businessDate: day, supplierName: "Supplier", supplierCount: 1,
     supplierInvoiceNumber: null, status: "finalized", version: 0, auditLogs: [], currency: "INR", grossTotalMinor: 1000, discountTotalMinor: 100,
-    damageTotalMinor: 0, netTotalMinor: 900, creditEarnedMinor: 50, creditAppliedMinor: 100, payableMinor: 800,
+    damageTotalMinor: 0, tradeDiscount1TotalMinor: 0, tradeDiscount2TotalMinor: 0, roundOffTotalMinor: 0, netTotalMinor: 900, creditEarnedMinor: 50, creditAppliedMinor: 100, payableMinor: 800,
     paidMinor: 300, outstandingMinor: 500, payments: [],
-    suppliers: [{ supplierId: "supplier", supplierName: "Supplier", supplierInvoiceNumber: null, netTotalMinor: 900,
+    suppliers: [{ supplierId: "supplier", supplierName: "Supplier", supplierInvoiceNumber: null,
+      tradeDiscount1Minor: 0, tradeDiscount2Minor: 0, roundOffMinor: 0, netTotalMinor: 900,
       creditEarnedMinor: 50, creditAppliedMinor: 100, payableMinor: 800, paidMinor: 300, outstandingMinor: 500,
       creditBalanceMinor: 50, items: [{ supplierId: "supplier", productId: "product", productName: "Bread", unit: "crate",
         piecesPerCrate: 10, crateCount: 1, loosePieces: 0, quantity: "10", damagedQuantity: "1", unitPriceMinor: 100,

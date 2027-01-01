@@ -9,7 +9,7 @@ import { StatePanel } from "@/components/ui/state-panel";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatBusinessDate } from "@/features/purchases/business-date";
 import { listDriverSales, type DriverSaleStatus } from "@/features/sales/driver-sale-api";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
@@ -60,6 +60,11 @@ export default function DriverDispatchesScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Manual refresh restarts the focused request.
   }, [page, status, reload]));
 
+  function refresh() {
+    invalidateScreenReads();
+    setReload(value => value + 1);
+  }
+
   return (
     <View className="flex-1 bg-canvas dark:bg-canvas-dark">
       <FlatList
@@ -69,7 +74,7 @@ export default function DriverDispatchesScreen() {
         data={result?.data ?? []}
         keyExtractor={item => item.id}
         refreshing={refreshing && !!result}
-        onRefresh={() => setReload(value => value + 1)}
+        onRefresh={refresh}
         ListHeaderComponent={(
           <View className="gap-4 pb-2">
             <View
@@ -109,7 +114,7 @@ export default function DriverDispatchesScreen() {
                 <Text accessibilityRole="alert" className="text-meta text-danger dark:text-danger-dark">
                   Showing last loaded dispatches. {error}
                 </Text>
-                <ActionButton label="Try again" secondary compact onPress={() => setReload(value => value + 1)} />
+                <ActionButton label="Try again" secondary compact onPress={refresh} />
               </View>
             ) : null}
           </View>
@@ -186,7 +191,7 @@ export default function DriverDispatchesScreen() {
               title="Unable to load dispatches"
               message={error}
               actionLabel="Try again"
-              onAction={() => setReload(value => value + 1)}
+              onAction={refresh}
             />
           ) : result ? (
             <StatePanel

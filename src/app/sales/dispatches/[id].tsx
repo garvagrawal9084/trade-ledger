@@ -23,7 +23,7 @@ import {
   settleDriverSale,
   type DriverSaleDetail,
 } from "@/features/sales/driver-sale-api";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
@@ -107,6 +107,7 @@ export default function DriverDispatchDetailScreen() {
   }, [loadSale, reload]));
 
   function refresh() {
+    invalidateScreenReads();
     setRefreshing(true);
     setReload(value => value + 1);
   }

@@ -73,8 +73,22 @@ test("decodeDailyReport validates server payloads including signed differences",
 
   const decoded = decodeDailyReport(validPayload);
   assert.equal(decoded.salesMinusPurchasesMinor, -20000);
+  assert.equal(decoded.purchases.tradeDiscountTotalMinor, 0);
+  assert.equal(decoded.purchases.roundOffTotalMinor, 0);
   assert.equal(decoded.purchases.damageCreditEarnedMinor, 2000);
   assert.equal(decoded.sales.pendingDispatchTotalMinor, 15000);
+  const withAdjustments = decodeDailyReport({
+    data: {
+      ...validPayload.data,
+      purchases: {
+        ...validPayload.data.purchases,
+        tradeDiscountTotalMinor: 377188,
+        roundOffTotalMinor: -6,
+      },
+    },
+  });
+  assert.equal(withAdjustments.purchases.tradeDiscountTotalMinor, 377188);
+  assert.equal(withAdjustments.purchases.roundOffTotalMinor, -6);
   assert.throws(() => decodeDailyReport({ data: {} }));
   assert.throws(() => decodeDailyReport({ ...validPayload, data: { ...validPayload.data, drivers: "bad" } }));
 });

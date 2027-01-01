@@ -5,6 +5,7 @@ import { invalidInput } from "../utils/api-error.ts";
 type InputMode = "create" | "update";
 
 type NamedInput = {
+  _id?: string;
   name?: string;
   active?: boolean;
 };
@@ -138,9 +139,22 @@ export function readDiscount(value: unknown, field = "defaultLess"): DiscountInp
 
 export function parseDirectoryInput(body: unknown, mode: InputMode) {
   const input = readObject(body, "Request body");
-  allowFields(input, ["name", "active"]);
+  allowFields(input, ["name", "active", ...(mode === "create" ? ["clientId"] : [])]);
   requireUpdate(input, mode);
-  return readNamedFields(input, mode);
+  return { ...readNamedFields(input, mode), ...readClientId(input) };
+}
+
+function readClientId(input: Record<string, unknown>) {
+  // MongoDB's unique identifier reserves the same record for every create attempt.
+  return Object.hasOwn(input, "clientId") ? { _id: parseRecordId(input.clientId) } : {};
+}
+
+export function parseMasterUpdate(body: unknown) {
+  const { expectedVersion, ...fields } = readObject(body, "Request body");
+  if (expectedVersion !== undefined && (typeof expectedVersion !== "number" || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0)) {
+    throw invalidInput("expectedVersion must be a nonnegative integer.");
+  }
+  return { fields, expectedVersion };
 }
 
 function readOptionalPositiveInteger(value: unknown, field: string) {
@@ -161,9 +175,10 @@ export function parseProductInput(body: unknown, mode: InputMode): ProductInput 
     "defaultSalePriceMinor",
     "defaultLess",
     "active",
+    ...(mode === "create" ? ["clientId"] : []),
   ]);
   requireUpdate(input, mode);
-  const result: ProductInput = readNamedFields(input, mode);
+  const result: ProductInput = { ...readNamedFields(input, mode), ...readClientId(input) };
 
   if (Object.hasOwn(input, "unit")) {
     if (input.unit === null) {
@@ -246,7 +261,13 @@ export function parseRecordId(id: unknown) {
   return id;
 }
 
+export function parseRequestKey(key: unknown) {
+  if (typeof key !== "string" || !key.trim() || key.length > 200) throw invalidInput("A valid request ID is required.");
+  return key.trim();
+}
+
 export type SupplierProductInput = {
+  _id?: string;
   supplierId?: string;
   productId?: string;
   purchasePriceMinor?: number;
@@ -257,11 +278,11 @@ export type SupplierProductInput = {
 export function parseSupplierProductInput(body: unknown, mode: InputMode): SupplierProductInput {
   const input = readObject(body, "Request body");
   const allowed = ["purchasePriceMinor", "less", "active"];
-  if (mode === "create") allowed.push("supplierId", "productId");
+  if (mode === "create") allowed.push("supplierId", "productId", "clientId");
   allowFields(input, allowed);
   requireUpdate(input, mode);
 
-  const result: SupplierProductInput = {};
+  const result: SupplierProductInput = readClientId(input);
   if (mode === "create") {
     result.supplierId = parseRecordId(input.supplierId);
     result.productId = parseRecordId(input.productId);
@@ -294,6 +315,7 @@ export function parseSupplierProductListOptions(query: unknown): SupplierProduct
 }
 
 export type AreaProductInput = {
+  _id?: string;
   areaId?: string;
   productId?: string;
   salePriceMinor?: number;
@@ -303,11 +325,11 @@ export type AreaProductInput = {
 export function parseAreaProductInput(body: unknown, mode: InputMode): AreaProductInput {
   const input = readObject(body, "Request body");
   const allowed = ["salePriceMinor", "active"];
-  if (mode === "create") allowed.push("areaId", "productId");
+  if (mode === "create") allowed.push("areaId", "productId", "clientId");
   allowFields(input, allowed);
   requireUpdate(input, mode);
 
-  const result: AreaProductInput = {};
+  const result: AreaProductInput = readClientId(input);
   if (mode === "create") {
     result.areaId = parseRecordId(input.areaId);
     result.productId = parseRecordId(input.productId);

@@ -1,7 +1,8 @@
 import { router, usePreventRemove, type Href } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
-import { ApiError, errorMessage } from "@/services/api";
+import { errorMessage } from "@/services/api";
+import { isUncertainSave, newRecordId } from "@/services/save-confirmation";
 import type { MasterDataApi, MasterRecord } from "./api";
 
 type EditorState<Draft> =
@@ -46,6 +47,8 @@ export function useRecordEditor<T extends MasterRecord, Input extends object, Dr
   const [loadVersion, setLoadVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [createId] = useState(newRecordId);
+  const version = useRef<number | undefined>(undefined);
   const savingRef = useRef(false);
 
   useEffect(() => {
@@ -54,6 +57,7 @@ export function useRecordEditor<T extends MasterRecord, Input extends object, Dr
     api.get(id, controller.signal).then(record => {
       if (controller.signal.aborted) return;
       const draft = fromRecord(record);
+      version.current = record.version;
       setState({ kind: "ready", original: draft, values: draft });
     }).catch(error => {
       if (!controller.signal.aborted) setState({ kind: "error", message: errorMessage(error) });
@@ -91,7 +95,7 @@ export function useRecordEditor<T extends MasterRecord, Input extends object, Dr
     try {
       const patch = originalInput ? changedFields(originalInput, input) : input;
       if (!id || Object.keys(patch).length > 0) {
-        const record = id ? await api.update(id, patch) : await api.create(input);
+        const record = id ? await api.update(id, patch, version.current) : await api.create(input, createId);
         const saved = fromRecord(record);
         setState({ kind: "ready", original: saved, values: saved });
       }
@@ -99,10 +103,8 @@ export function useRecordEditor<T extends MasterRecord, Input extends object, Dr
       disablePrevention();
       leave();
     } catch (error) {
-      const uncertain = error instanceof ApiError &&
-        (error.code === "NETWORK_ERROR" || error.code === "REQUEST_TIMEOUT" || error.code === "INVALID_RESPONSE" || error.status === 408 || (error.status ?? 0) >= 500);
-      setSaveError(uncertain
-        ? "The save could not be confirmed. Check the record list before submitting again. Your entries are still here."
+      setSaveError(isUncertainSave(error)
+        ? `The save is still unconfirmed. Tap ${id ? "Save changes" : `Add ${singular}`} again with the same details to retry. Your entries are still here.`
         : errorMessage(error));
     } finally {
       savingRef.current = false;

@@ -24,7 +24,7 @@ import {
   type PurchaseStatus,
 } from "@/features/purchases/purchase-api";
 import { suppliersApi } from "@/features/suppliers/api";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
@@ -104,6 +104,11 @@ export default function PurchaseHistory() {
     return () => controller.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- queryKey captures all filter state.
   }, [queryKey, reload]));
+
+  function refresh() {
+    invalidateScreenReads();
+    setReload(value => value + 1);
+  }
 
   const advancedFilterCount =
     (startDate || endDate ? 1 : 0) + (supplier ? 1 : 0) + (product ? 1 : 0);
@@ -233,7 +238,7 @@ export default function PurchaseHistory() {
         data={result?.data ?? []}
         keyExtractor={item => item.id}
         refreshing={refreshing && !!result}
-        onRefresh={() => setReload(value => value + 1)}
+        onRefresh={refresh}
         ListHeaderComponent={(
           <View className="gap-4 pb-2">
             <FormField
@@ -370,7 +375,7 @@ export default function PurchaseHistory() {
                 <Text accessibilityRole="alert" className="text-meta text-danger dark:text-danger-dark">
                   Showing last loaded purchases. {error}
                 </Text>
-                <ActionButton label="Try again" secondary compact onPress={() => setReload(value => value + 1)} />
+                <ActionButton label="Try again" secondary compact onPress={refresh} />
               </View>
             ) : null}
           </View>
@@ -469,7 +474,7 @@ export default function PurchaseHistory() {
               title="Unable to load purchases"
               message={error}
               actionLabel="Try again"
-              onAction={() => setReload(value => value + 1)}
+              onAction={refresh}
             />
           ) : result ? (
             <StatePanel

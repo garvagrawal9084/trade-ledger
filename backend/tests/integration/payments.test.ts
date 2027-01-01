@@ -148,6 +148,11 @@ test("payments track partial, multi-invoice, multi-supplier balances, idempotenc
   assert.equal(firstPayment.receiptNumber, "PAY-000001");
   assert.equal(firstPayment.status, "recorded");
   assert.equal(firstPayment.allocations[0].invoiceNumber, firstInvoice.invoiceNumber);
+  const confirmed = await request(`/payments/by-request/${firstPayload.idempotencyKey}`);
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.data.id, firstPayment.id);
+  assert.equal(confirmed.body.data.allocations[0].amountMinor, 4000);
+  assert.equal((await request("/payments/by-request/missing-request")).status, 404);
 
   // Idempotent retry returns same receipt without duplicating.
   const retry = await request("/payments", "POST", firstPayload);

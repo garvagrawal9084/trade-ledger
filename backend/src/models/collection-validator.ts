@@ -12,11 +12,17 @@ type JsonSchema = {
   pattern?: string;
 };
 
+const signedMinorFields = new Set(["roundOffMinor", "roundOffTotalMinor"]);
+
 function addDatabaseConstraints(schema: JsonSchema) {
   if (schema.properties) schema.additionalProperties = false;
 
   for (const [name, property] of Object.entries(schema.properties ?? {})) {
-    if (
+    if (signedMinorFields.has(name)) {
+      property.minimum = Number.MIN_SAFE_INTEGER;
+      property.maximum = Number.MAX_SAFE_INTEGER;
+      property.multipleOf = 1;
+    } else if (
       name.endsWith("Minor") ||
       name === "sequence" ||
       name === "previousVersion" ||

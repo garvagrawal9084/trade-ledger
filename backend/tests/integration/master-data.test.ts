@@ -270,6 +270,61 @@ test("HTTP errors reject invalid payloads, IDs and query values", async () => {
   assert.equal(unsupported.status, 415);
 });
 
+test("repeated product saves with a client identifier create exactly one record", async () => {
+  const clientId = new Types.ObjectId().toHexString();
+  const input = {
+    clientId,
+    name: "Confirmable bread product",
+    unit: "piece",
+    piecesPerCrate: null,
+    defaultPurchasePriceMinor: 2000,
+    defaultSalePriceMinor: 2500,
+    defaultLess: { type: "percentage", percentage: "2" },
+    active: true,
+  };
+  const results = await Promise.all([request("/products", "POST", input), request("/products", "POST", input)]);
+  assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+  const saved = await request(`/products/${clientId}`);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.data.id, clientId);
+  assert.equal(saved.body.data.defaultLess.percentage, "2");
+  assert.equal(await Product.countDocuments({ name: input.name }), 1);
+  assert.equal((await request("/products", "POST", { ...input, defaultSalePriceMinor: 3000 })).status, 409);
+  assert.equal((await request(`/products/${clientId}`)).body.data.defaultSalePriceMinor, 2500);
+});
+
+test("all directory and pricing creates can be confirmed by identifier and edits reject stale versions", async () => {
+  async function createAndTest(path: string, fields: object, patch: object) {
+    const clientId = new Types.ObjectId().toHexString();
+    const input = { ...fields, clientId };
+    const results = await Promise.all([request(path, "POST", input), request(path, "POST", input)]);
+    assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+    const recordPath = `${path}/${clientId}`;
+    const saved = await request(recordPath);
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.data.id, clientId);
+    assert.equal(saved.body.data.version, 0);
+    const updated = await request(recordPath, "PATCH", { ...patch, expectedVersion: saved.body.data.version });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.data.version, 1);
+    const repeat = await request(recordPath, "PATCH", { ...patch, expectedVersion: saved.body.data.version });
+    assert.equal(repeat.status, 409);
+    const confirmed = await request(recordPath);
+    assert.equal(confirmed.body.data.version, 1);
+    for (const [key, value] of Object.entries(patch)) assert.deepEqual(confirmed.body.data[key], value);
+    return confirmed.body.data;
+  }
+
+  const supplier = await createAndTest("/suppliers", { name: "Confirmation supplier" }, { name: "Confirmed supplier" });
+  await createAndTest("/drivers", { name: "Confirmation driver" }, { name: "Confirmed driver" });
+  const area = await createAndTest("/areas", { name: "Confirmation area" }, { name: "Confirmed area" });
+  const product = await createAndTest("/products", { name: "Confirmation product", defaultPurchasePriceMinor: 1500, defaultSalePriceMinor: 2000 }, { defaultSalePriceMinor: 2200 });
+  await createAndTest("/supplier-products", {
+    supplierId: supplier.id, productId: product.id, purchasePriceMinor: 1500, less: { type: "none" },
+  }, { purchasePriceMinor: 1600 });
+  await createAndTest("/area-products", { areaId: area.id, productId: product.id, salePriceMinor: 2000 }, { salePriceMinor: 2400 });
+});
+
 test("web API requests allow the configured local origin only", async () => {
   const allowed = await fetch(`${baseUrl}/products`, {
     method: "OPTIONS",
@@ -344,6 +399,12 @@ test("one invoice saves all supplier deliveries and applies credits independentl
   const created = await request("/purchases", "POST", input);
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const invoice = created.body.data;
+  const confirmedInvoice = await request(`/purchases/by-request/${input.idempotencyKey}`);
+  assert.equal(confirmedInvoice.status, 200);
+  assert.equal(confirmedInvoice.body.data.id, invoice.id);
+  assert.equal(confirmedInvoice.body.data.suppliers.length, 2);
+  assert.equal(confirmedInvoice.body.data.suppliers[0].items[0].quantity, "4");
+  assert.equal((await request("/purchases/by-request/missing-request")).status, 404);
   assert.equal(invoice.netTotalMinor, 15900);
   assert.equal(invoice.payableMinor, 14600);
   assert.equal(await Purchase.countDocuments(), countBefore + 1);

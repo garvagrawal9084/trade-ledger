@@ -2,7 +2,7 @@ import type { MasterRecord } from "@/features/master-data/api";
 import type { Discount } from "@/features/products/api";
 import type { DiscountMode } from "@/features/products/form";
 import type { SupplierPrice } from "./supplier-pricing-api";
-import { moneyInput, parseMoneyMinor, parsePercentage } from "@/utils/money";
+import { moneyInput, parseMoneyMinor, parsePercentage, parseSignedMoneyMinor } from "@/utils/money";
 import {
   computeCrateTotalPieces,
   parseNonnegativeInteger,
@@ -10,7 +10,13 @@ import {
   quantityAtMost,
 } from "@/utils/quantity";
 import { isBusinessDate } from "./business-date";
-import { calculatePurchaseLine, sumMinorAmounts } from "../../../backend/src/utils/purchase-calculation";
+import {
+  calculatePurchaseLine,
+  calculateSupplierInvoiceTotals,
+  computeNearestRupeeRoundOffMinor,
+  sumMinorAmounts,
+  sumSignedMinorAmounts,
+} from "../../../backend/src/utils/purchase-calculation";
 
 export type PurchaseLineDraft = {
   supplierPriceId: string;
@@ -31,8 +37,13 @@ export type PurchaseLineDraft = {
 export type SupplierPurchaseDraft = {
   supplier: Pick<MasterRecord, "id" | "name">;
   creditApplied: string;
+  tradeDiscount1: string;
+  tradeDiscount2: string;
+  roundOff: string;
   lines: PurchaseLineDraft[];
 };
+
+export type SupplierAdjustmentErrors = Partial<Record<"tradeDiscount1" | "tradeDiscount2" | "roundOff", string>>;
 
 export type PurchaseDraft = {
   businessDate: string;
@@ -47,7 +58,14 @@ export function emptyPurchaseDraft(businessDate: string): PurchaseDraft {
 }
 
 export function createSupplierDraft(supplier: SupplierPurchaseDraft["supplier"]): SupplierPurchaseDraft {
-  return { supplier: { id: supplier.id, name: supplier.name }, creditApplied: "0", lines: [] };
+  return {
+    supplier: { id: supplier.id, name: supplier.name },
+    creditApplied: "0",
+    tradeDiscount1: "0",
+    tradeDiscount2: "0",
+    roundOff: "0",
+    lines: [],
+  };
 }
 
 export function createPurchaseLine(product: SupplierPrice): PurchaseLineDraft {
@@ -163,13 +181,36 @@ export function validatePurchaseLine(line: PurchaseLineDraft): PurchaseLineError
   return errors;
 }
 
+export function validateSupplierAdjustments(draft: Pick<SupplierPurchaseDraft, "tradeDiscount1" | "tradeDiscount2" | "roundOff">): SupplierAdjustmentErrors {
+  const errors: SupplierAdjustmentErrors = {};
+  if (parseMoneyMinor(draft.tradeDiscount1) === null) {
+    errors.tradeDiscount1 = "Enter a valid amount with up to two decimal places.";
+  }
+  if (parseMoneyMinor(draft.tradeDiscount2) === null) {
+    errors.tradeDiscount2 = "Enter a valid amount with up to two decimal places.";
+  }
+  if (parseSignedMoneyMinor(draft.roundOff) === null) {
+    errors.roundOff = "Enter a signed amount (e.g. -0.06 or +0.40).";
+  }
+  return errors;
+}
+
 export function validatePurchaseDraft(draft: PurchaseDraft) {
   const businessDate = isBusinessDate(draft.businessDate) ? undefined : "Enter a valid purchase date.";
   const supplier = draft.suppliers.length ? undefined : "Add at least one supplier.";
   const suppliers = Object.fromEntries(draft.suppliers.map(group => {
     const products = group.lines.length ? undefined : "Add at least one product for this supplier.";
     const lines = Object.fromEntries(group.lines.map(line => [line.productId, validatePurchaseLine(line)]));
-    return [group.supplier.id, { products, lines, valid: !products && Object.values(lines).every(errors => !Object.keys(errors).length) }];
+    const adjustments = validateSupplierAdjustments(group);
+    return [
+      group.supplier.id,
+      {
+        products,
+        lines,
+        adjustments,
+        valid: !products && !Object.keys(adjustments).length && Object.values(lines).every(errors => !Object.keys(errors).length),
+      },
+    ];
   }));
   const valid = !businessDate && !supplier && Object.values(suppliers).every(group => group.valid);
   return { valid, businessDate, supplier, suppliers };
@@ -192,6 +233,25 @@ export function previewPurchaseLine(line: PurchaseLineDraft) {
   } catch {
     return null;
   }
+}
+
+export function previewSupplierSubTotal(group: SupplierPurchaseDraft) {
+  if (!group.lines.length) return null;
+  const previews = group.lines.map(previewPurchaseLine);
+  if (previews.some(item => item === null)) return null;
+  const lineNet = sumMinorAmounts(previews.map(item => item!.totalAmountMinor));
+  const tradeDiscount1 = parseMoneyMinor(group.tradeDiscount1);
+  const tradeDiscount2 = parseMoneyMinor(group.tradeDiscount2);
+  if (tradeDiscount1 === null || tradeDiscount2 === null) return null;
+  if (BigInt(tradeDiscount1) + BigInt(tradeDiscount2) > BigInt(lineNet)) return null;
+  const subTotal = lineNet - tradeDiscount1 - tradeDiscount2;
+  return {
+    lineNet,
+    tradeDiscount1,
+    tradeDiscount2,
+    subTotal,
+    suggestedRoundOff: computeNearestRupeeRoundOffMinor(subTotal),
+  };
 }
 
 export type PreviousCreditContext = { earnedMinor: number; appliedMinor: number; paidMinor: number };
@@ -222,7 +282,15 @@ export function supplierPurchaseTotals(
   });
   const gross = sumMinorAmounts(items.map(item => item.grossAmountMinor));
   const discount = sumMinorAmounts(items.map(item => item.discountAmountMinor));
-  const net = sumMinorAmounts(items.map(item => item.totalAmountMinor));
+  const lineNet = sumMinorAmounts(items.map(item => item.totalAmountMinor));
+  const tradeDiscount1 = parseMoneyMinor(draft.tradeDiscount1);
+  const tradeDiscount2 = parseMoneyMinor(draft.tradeDiscount2);
+  const roundOff = parseSignedMoneyMinor(draft.roundOff);
+  if (tradeDiscount1 === null) throw new Error("Enter a valid Trade Discount (1) amount.");
+  if (tradeDiscount2 === null) throw new Error("Enter a valid Trade Discount (2) amount.");
+  if (roundOff === null) throw new Error("Enter a valid round-off amount.");
+  const adjusted = calculateSupplierInvoiceTotals(lineNet, tradeDiscount1, tradeDiscount2, roundOff);
+  const net = adjusted.netTotalMinor;
   const earned = sumMinorAmounts(items.map(item => item.damageCreditMinor));
   const applied = parseMoneyMinor(draft.creditApplied);
   if (applied === null || applied > net) {
@@ -243,11 +311,39 @@ export function supplierPurchaseTotals(
     if (applied > previous.appliedMinor && BigInt(applied) > availablePriorBigInt) {
       throw new Error("Credit applied cannot exceed the available prior credit balance.");
     }
-    return { items, gross, discount, net, earned, applied, payable, balanceAfter: Number(nextBalanceBigInt) };
+    return {
+      items,
+      gross,
+      discount,
+      lineNet,
+      tradeDiscount1,
+      tradeDiscount2,
+      subTotal: adjusted.subTotalMinor,
+      roundOff,
+      net,
+      earned,
+      applied,
+      payable,
+      balanceAfter: Number(nextBalanceBigInt),
+    };
   }
 
   if (applied > availableCredit) throw new Error("Credit applied cannot exceed the available balance or invoice amount.");
-  return { items, gross, discount, net, earned, applied, payable, balanceAfter: sumMinorAmounts([availableCredit - applied, earned]) };
+  return {
+    items,
+    gross,
+    discount,
+    lineNet,
+    tradeDiscount1,
+    tradeDiscount2,
+    subTotal: adjusted.subTotalMinor,
+    roundOff,
+    net,
+    earned,
+    applied,
+    payable,
+    balanceAfter: sumMinorAmounts([availableCredit - applied, earned]),
+  };
 }
 
 export function purchaseTotals(
@@ -262,8 +358,19 @@ export function purchaseTotals(
       throw new Error(`${group.supplier.name}: ${error instanceof Error ? error.message : "Invalid purchase totals."}`);
     }
   });
-  return { suppliers, gross: sumMinorAmounts(suppliers.map(group => group.gross)), discount: sumMinorAmounts(suppliers.map(group => group.discount)),
-    net: sumMinorAmounts(suppliers.map(group => group.net)), earned: sumMinorAmounts(suppliers.map(group => group.earned)),
-    applied: sumMinorAmounts(suppliers.map(group => group.applied)), payable: sumMinorAmounts(suppliers.map(group => group.payable)),
-    balanceAfter: sumMinorAmounts(suppliers.map(group => group.balanceAfter)) };
+  return {
+    suppliers,
+    gross: sumMinorAmounts(suppliers.map(group => group.gross)),
+    discount: sumMinorAmounts(suppliers.map(group => group.discount)),
+    lineNet: sumMinorAmounts(suppliers.map(group => group.lineNet)),
+    tradeDiscount1: sumMinorAmounts(suppliers.map(group => group.tradeDiscount1)),
+    tradeDiscount2: sumMinorAmounts(suppliers.map(group => group.tradeDiscount2)),
+    subTotal: sumMinorAmounts(suppliers.map(group => group.subTotal)),
+    roundOff: sumSignedMinorAmounts(suppliers.map(group => group.roundOff)),
+    net: sumMinorAmounts(suppliers.map(group => group.net)),
+    earned: sumMinorAmounts(suppliers.map(group => group.earned)),
+    applied: sumMinorAmounts(suppliers.map(group => group.applied)),
+    payable: sumMinorAmounts(suppliers.map(group => group.payable)),
+    balanceAfter: sumMinorAmounts(suppliers.map(group => group.balanceAfter)),
+  };
 }

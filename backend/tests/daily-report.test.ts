@@ -37,10 +37,13 @@ test("buildDailyReport separates purchases, damage credits, payments, finalized 
         grossTotalMinor: 500000,
         damageTotalMinor: 0,
         discountTotalMinor: 50000,
-        netTotalMinor: 450000,
+        tradeDiscount1TotalMinor: 10000,
+        tradeDiscount2TotalMinor: 5000,
+        roundOffTotalMinor: -6,
+        netTotalMinor: 434994,
         creditEarnedMinor: 10000,
         creditAppliedMinor: 5000,
-        payableMinor: 445000,
+        payableMinor: 429994,
         paidMinor: 200000,
       },
       {
@@ -144,13 +147,15 @@ test("buildDailyReport separates purchases, damage credits, payments, finalized 
     cancelledCount: 1,
     grossTotalMinor: 600000,
     discountTotalMinor: 50000,
+    tradeDiscountTotalMinor: 15000,
+    roundOffTotalMinor: -6,
     damageDeductionTotalMinor: 0,
-    netTotalMinor: 550000,
+    netTotalMinor: 534994,
     damageCreditEarnedMinor: 10000,
     priorCreditAppliedMinor: 5000,
-    payableTotalMinor: 545000,
+    payableTotalMinor: 529994,
     paidAgainstDateMinor: 300000,
-    outstandingAgainstDateMinor: 245000,
+    outstandingAgainstDateMinor: 229994,
   });
 
   assert.deepEqual(report.payments, {
@@ -200,7 +205,7 @@ test("buildDailyReport separates purchases, damage credits, payments, finalized 
     },
   ]);
 
-  assert.equal(report.salesMinusPurchasesMinor, -280000);
+  assert.equal(report.salesMinusPurchasesMinor, -264994);
 });
 
 test("buildDailyReport rejects mixed currencies and overpaid invoices", () => {

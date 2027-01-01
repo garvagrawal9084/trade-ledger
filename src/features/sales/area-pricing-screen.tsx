@@ -15,6 +15,7 @@ import { useMasterList } from "@/features/master-data/use-master-list";
 import { productsApi, type Product } from "@/features/products/api";
 import { CatalogPicker } from "@/features/purchases/catalog-picker";
 import { errorMessage } from "@/services/api";
+import { newRecordId } from "@/services/save-confirmation";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney, moneyInput, parseMoneyMinor } from "@/utils/money";
@@ -23,6 +24,8 @@ import { areaPricesApi, pricesForArea, type AreaPrice } from "./area-pricing-api
 
 type Editor = {
   id?: string;
+  version?: number;
+  clientId?: string;
   productId: string;
   name: string;
   unit: string | null;
@@ -34,6 +37,7 @@ type Editor = {
 
 function fromProduct(product: Product): Editor {
   return {
+    clientId: newRecordId(),
     productId: product.id,
     name: product.name,
     unit: product.unit,
@@ -47,6 +51,7 @@ function fromProduct(product: Product): Editor {
 function fromPrice(price: AreaPrice): Editor {
   return {
     id: price.id,
+    version: price.version,
     productId: price.productId,
     name: price.productName,
     unit: price.unit,
@@ -94,8 +99,8 @@ export function AreaPricingScreen({ areaId }: { areaId: string }) {
     setError(null);
     try {
       const fields = { salePriceMinor: price, active: editor.active };
-      if (editor.id) await areaPricesApi.update(editor.id, fields);
-      else await areaPricesApi.create({ ...fields, areaId, productId: editor.productId });
+      if (editor.id) await areaPricesApi.update(editor.id, fields, editor.version);
+      else await areaPricesApi.create({ ...fields, areaId, productId: editor.productId }, editor.clientId);
       setEditor(null);
       list.refresh();
     } catch (failure) {

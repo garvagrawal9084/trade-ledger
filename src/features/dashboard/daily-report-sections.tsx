@@ -6,7 +6,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { SummaryCard, SummaryRow } from "@/components/ui/summary-card";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
-import { formatMoney } from "@/utils/money";
+import { formatMoney, formatSignedMoney } from "@/utils/money";
 import {
   formatSignedMoneyDelta,
   formatUnitLabel,
@@ -129,6 +129,20 @@ export function PurchasesReportCard({
         value={missingBreakdown ? "Unavailable" : formatMoney(purchases.discountTotalMinor)}
         tone={purchases.discountTotalMinor > 0 ? "muted" : "default"}
       />
+      {purchases.tradeDiscountTotalMinor > 0 ? (
+        <SummaryRow
+          label="Trade discounts"
+          value={`−${formatMoney(purchases.tradeDiscountTotalMinor)}`}
+          tone="muted"
+        />
+      ) : null}
+      {purchases.roundOffTotalMinor !== 0 ? (
+        <SummaryRow
+          label="Round off (R/O)"
+          value={formatSignedMoney(purchases.roundOffTotalMinor)}
+          tone="muted"
+        />
+      ) : null}
       {purchases.damageDeductionTotalMinor > 0 ? (
         <SummaryRow
           label="Damage deductions"

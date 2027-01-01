@@ -16,6 +16,7 @@ import { useMasterList } from "@/features/master-data/use-master-list";
 import { productsApi, type Product } from "@/features/products/api";
 import type { DiscountMode } from "@/features/products/form";
 import { errorMessage } from "@/services/api";
+import { newRecordId } from "@/services/save-confirmation";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney, moneyInput, parseMoneyMinor } from "@/utils/money";
@@ -24,11 +25,12 @@ import { CatalogPicker } from "./catalog-picker";
 import { parsePurchaseDiscount } from "./draft";
 import { pricesForSupplier, supplierPricesApi, type SupplierPrice } from "./supplier-pricing-api";
 
-type Editor = { id?: string; productId: string; name: string; piecesPerCrate: number | null; price: string; discountMode: DiscountMode; discountValue: string; active: boolean };
+type Editor = { id?: string; version?: number; clientId?: string; productId: string; name: string; piecesPerCrate: number | null; price: string; discountMode: DiscountMode; discountValue: string; active: boolean };
 
 function fromProduct(product: Product): Editor {
   const discount = product.defaultLess;
   return {
+    clientId: newRecordId(),
     productId: product.id,
     name: product.name,
     piecesPerCrate: product.piecesPerCrate,
@@ -43,6 +45,7 @@ function fromPrice(price: SupplierPrice): Editor {
   const discount = price.less;
   return {
     id: price.id,
+    version: price.version,
     productId: price.productId,
     name: price.productName,
     piecesPerCrate: price.piecesPerCrate,
@@ -88,8 +91,8 @@ export function SupplierPricingScreen({ supplierId }: { supplierId: string }) {
     setError(null);
     try {
       const fields = { purchasePriceMinor: price, less, active: editor.active };
-      if (editor.id) await supplierPricesApi.update(editor.id, fields);
-      else await supplierPricesApi.create({ ...fields, supplierId, productId: editor.productId });
+      if (editor.id) await supplierPricesApi.update(editor.id, fields, editor.version);
+      else await supplierPricesApi.create({ ...fields, supplierId, productId: editor.productId }, editor.clientId);
       setEditor(null);
       list.refresh();
     } catch (failure) {

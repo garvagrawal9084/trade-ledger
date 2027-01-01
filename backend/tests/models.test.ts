@@ -140,6 +140,54 @@ test("finalized purchases require confirmed terms and matching invoice totals", 
   await assert.rejects(new Purchase({ ...finalized, netTotalMinor: 49999 }).validate(), {
     name: "ValidationError",
   });
+
+  const supplierId = new Types.ObjectId();
+  const adjustedFinalized = {
+    ...purchaseDefaults,
+    status: "finalized",
+    suppliers: [{
+      supplierId,
+      supplierName: "Seeta Foods",
+      tradeDiscount1Minor: 191750,
+      tradeDiscount2Minor: 185438,
+      roundOffMinor: -6,
+    }],
+    items: [{
+      ...purchaseLine,
+      supplierId,
+      unitPriceMinor: 6172994,
+      quantity: "1",
+      damagedQuantity: "0",
+      less: { type: "none" },
+      damageTreatment: "reportedOnly",
+      grossAmountMinor: 6172994,
+      damageDeductionMinor: 0,
+      discountAmountMinor: 0,
+      totalAmountMinor: 6172994,
+    }],
+    grossTotalMinor: 6172994,
+    damageTotalMinor: 0,
+    discountTotalMinor: 0,
+    tradeDiscount1TotalMinor: 191750,
+    tradeDiscount2TotalMinor: 185438,
+    roundOffTotalMinor: -6,
+    netTotalMinor: 5795800,
+  };
+  await new Purchase(adjustedFinalized).validate();
+  await assert.rejects(new Purchase({ ...adjustedFinalized, netTotalMinor: 5795806 }).validate(), {
+    name: "ValidationError",
+  });
+  await assert.rejects(new Purchase({ ...adjustedFinalized, tradeDiscount1TotalMinor: 0 }).validate(), {
+    name: "ValidationError",
+  });
+
+  const validator = createCollectionValidator(Purchase.schema).$jsonSchema;
+  assert.equal(validator.properties?.roundOffTotalMinor?.minimum, Number.MIN_SAFE_INTEGER);
+  assert.equal(validator.properties?.tradeDiscount1TotalMinor?.minimum, 0);
+  const supplierProps = validator.properties?.suppliers?.items?.properties;
+  assert.equal(supplierProps?.roundOffMinor?.minimum, Number.MIN_SAFE_INTEGER);
+  assert.equal(supplierProps?.tradeDiscount1Minor?.minimum, 0);
+  assert.equal(supplierProps?.tradeDiscount2Minor?.minimum, 0);
 });
 
 test("pending returns stay null and finalized dispatches require confirmed returns", async () => {

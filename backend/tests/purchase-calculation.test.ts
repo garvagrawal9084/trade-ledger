@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculatePurchaseLine } from "../src/utils/purchase-calculation.ts";
+import {
+  calculatePurchaseLine,
+  calculateSupplierInvoiceTotals,
+  computeNearestRupeeRoundOffMinor,
+  sumSignedMinorAmounts,
+} from "../src/utils/purchase-calculation.ts";
 import {
   buildPurchaseListFilter,
   parsePurchaseCancelInput,
@@ -143,4 +148,67 @@ test("purchase edit and cancel validators enforce version, reason and line rules
     version: 2,
   });
   assert.throws(() => parsePurchaseCancelInput({ reason: "   " }));
+});
+
+test("supplier trade discounts and signed round-off reconcile exact totals and reject invalid adjustments", () => {
+  // Matches Seeta Foods bill: 62,582.90 - 852.96 = 61,729.94; - 1,917.50 - 1,854.38 = 57,958.06; - 0.06 = 57,958.00
+  const adjusted = calculateSupplierInvoiceTotals(6172994, 191750, 185438, -6);
+  assert.deepEqual(adjusted, {
+    lineNetTotalMinor: 6172994,
+    tradeDiscount1Minor: 191750,
+    tradeDiscount2Minor: 185438,
+    tradeDiscountTotalMinor: 377188,
+    subTotalMinor: 5795806,
+    roundOffMinor: -6,
+    netTotalMinor: 5795800,
+  });
+
+  assert.equal(computeNearestRupeeRoundOffMinor(5795806), -6);
+  assert.equal(computeNearestRupeeRoundOffMinor(5795850), 50);
+  assert.equal(computeNearestRupeeRoundOffMinor(5795800), 0);
+  assert.equal(sumSignedMinorAmounts([-6, 50, -44]), 0);
+
+  assert.throws(() => calculateSupplierInvoiceTotals(10000, 6000, 4001, 0), /exceed/);
+  assert.throws(() => calculateSupplierInvoiceTotals(10000, 10000, 0, -1), /negative/);
+
+  const parsed = parsePurchaseInput({
+    businessDate: "2026-12-31",
+    idempotencyKey: "trade-discount-test",
+    suppliers: [{
+      supplierId: "000000000000000000000002",
+      creditAppliedMinor: 0,
+      tradeDiscount1Minor: 191750,
+      tradeDiscount2Minor: 185438,
+      roundOffMinor: -6,
+      items: [{
+        productId: "000000000000000000000001",
+        quantity: "1",
+        damagedQuantity: "0",
+        unitPriceMinor: 6172994,
+        less: { type: "none" },
+        damageCreditMinor: 0,
+      }],
+    }],
+  });
+  assert.equal(parsed.suppliers[0].tradeDiscount1Minor, 191750);
+  assert.equal(parsed.suppliers[0].tradeDiscount2Minor, 185438);
+  assert.equal(parsed.suppliers[0].roundOffMinor, -6);
+
+  assert.throws(() => parsePurchaseInput({
+    businessDate: "2026-12-31",
+    idempotencyKey: "bad-td-test",
+    suppliers: [{
+      supplierId: "000000000000000000000002",
+      creditAppliedMinor: 0,
+      tradeDiscount1Minor: -10,
+      items: [{
+        productId: "000000000000000000000001",
+        quantity: "1",
+        damagedQuantity: "0",
+        unitPriceMinor: 1000,
+        less: { type: "none" },
+        damageCreditMinor: 0,
+      }],
+    }],
+  }), { name: "ApiError" });
 });

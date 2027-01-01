@@ -3,6 +3,7 @@ import {
   cancelPayment,
   getOutstandingForSupplier,
   getPayment,
+  getPaymentByRequest,
   listPayments,
   savePayment,
 } from "../services/payment-service.ts";
@@ -12,7 +13,7 @@ import {
   parsePaymentInput,
   parsePaymentListOptions,
 } from "../utils/payment-validation.ts";
-import { parseRecordId } from "../validators/master-data.ts";
+import { parseRecordId, parseRequestKey } from "../validators/master-data.ts";
 
 export const paymentRouter = Router();
 
@@ -24,6 +25,10 @@ paymentRouter.get("/", async (request, response) => {
 paymentRouter.get("/outstanding", async (request, response) => {
   const supplierId = parseRecordId(request.query.supplierId);
   response.json({ data: await getOutstandingForSupplier(supplierId) });
+});
+
+paymentRouter.get("/by-request/:key", async (request, response) => {
+  response.json({ data: await getPaymentByRequest(parseRequestKey(request.params.key)) });
 });
 
 paymentRouter.get("/:id", async (request, response) => {

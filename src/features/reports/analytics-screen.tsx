@@ -8,6 +8,7 @@ import { FormField } from "@/components/ui/form-field";
 import { BusinessDateField } from "@/features/purchases/business-date-field";
 import { currentBusinessDate, formatBusinessDate, isBusinessDate, shiftBusinessDate } from "@/features/purchases/business-date";
 import { useLedgerStore } from "@/stores/ledger-store";
+import { formatSignedMoney } from "@/utils/money";
 import { usePalette } from "@/theme/use-palette";
 import { getAnalytics } from "./report-api";
 import { amount, breakdownTables, trendTable } from "./report-tables";
@@ -63,6 +64,12 @@ export function AnalyticsScreen() {
         <SummaryRow label="Current outstanding on bills" value={amount(data.summary.purchases.outstandingAgainstDateMinor)} tone="warning" />
         <SummaryRow label="Pending dispatch value" value={amount(data.summary.sales.pendingDispatchTotalMinor)} tone="warning" />
         <SummaryRow label="Company LESS" value={amount(data.summary.purchases.discountTotalMinor)} />
+        {data.summary.purchases.tradeDiscountTotalMinor > 0 ? (
+          <SummaryRow label="Trade discounts" value={`−${amount(data.summary.purchases.tradeDiscountTotalMinor)}`} />
+        ) : null}
+        {data.summary.purchases.roundOffTotalMinor !== 0 ? (
+          <SummaryRow label="Round off (R/O)" value={formatSignedMoney(data.summary.purchases.roundOffTotalMinor)} />
+        ) : null}
         <SummaryRow label="Damage credits earned" value={amount(data.summary.purchases.damageCreditEarnedMinor)} />
       </SummaryCard>
       <TrendChart days={data.daily} />

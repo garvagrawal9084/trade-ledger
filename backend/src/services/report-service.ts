@@ -129,6 +129,10 @@ export async function getDailyReport(businessDate: string, mode: ReportMode = "d
   return buildReportDetails(businessDate, await loadRecords(businessDate, businessDate, mode));
 }
 
+export async function getDailySummary(businessDate: string) {
+  return summarize(businessDate, await loadRecords(businessDate, businessDate, "daily"));
+}
+
 export function buildAnalytics(dates: string[], records: ReportRecords) {
   const buckets = new Map<string, ReportRecords>();
   for (const date of dates) buckets.set(date, { purchases: [], sales: [], payments: [] });

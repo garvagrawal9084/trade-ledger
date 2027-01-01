@@ -14,7 +14,7 @@ import { errorMessage } from "@/services/api";
 import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
-import { formatMoney } from "@/utils/money";
+import { formatMoney, formatSignedMoney, signedMoneyInput } from "@/utils/money";
 import { cratePriceMinor, formatCrateBreakdown, formatDamageUnitLabel } from "@/utils/quantity";
 import { BusinessDateField } from "./business-date-field";
 import { currentBusinessDate, formatBusinessDate } from "./business-date";
@@ -24,6 +24,7 @@ import {
   createSupplierDraft,
   emptyPurchaseDraft,
   parsePurchaseDiscount,
+  previewSupplierSubTotal,
   purchaseTotals,
   supplierPurchaseTotals,
   validatePurchaseDraft,
@@ -193,6 +194,7 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
   const activePrevious = activeSupplierId ? previousCredits[activeSupplierId] : undefined;
   const activeValidation = activeSupplierId ? validation.suppliers[activeSupplierId] : undefined;
   const activeTotals = activeSupplierId ? groupTotals[activeSupplierId] : undefined;
+  const activeSubTotal = activeGroup ? previewSupplierSubTotal(activeGroup) : null;
   const activeError = activeSupplierId ? groupErrors[activeSupplierId] : undefined;
   const productCount = draft.suppliers.reduce((sum, group) => sum + group.lines.length, 0);
   const dirty = isEdit
@@ -495,6 +497,24 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
                       );
                     })}
                   </View>
+                  {subtotal && (subtotal.tradeDiscount1 > 0 || subtotal.tradeDiscount2 > 0 || subtotal.roundOff !== 0) ? (
+                    <View className="gap-1 border-t border-line bg-surface px-4 py-3 dark:border-line-dark dark:bg-surface-dark">
+                      <SummaryRow label="Subtotal" value={formatMoney(subtotal.lineNet)} />
+                      {subtotal.tradeDiscount1 > 0 ? (
+                        <SummaryRow label="Trade Discount (1)" value={`−${formatMoney(subtotal.tradeDiscount1)}`} tone="accent" />
+                      ) : null}
+                      {subtotal.tradeDiscount2 > 0 ? (
+                        <SummaryRow label="Trade Discount (2)" value={`−${formatMoney(subtotal.tradeDiscount2)}`} tone="accent" />
+                      ) : null}
+                      {subtotal.roundOff !== 0 ? (
+                        <>
+                          <SummaryRow label="Sub total" value={formatMoney(subtotal.subTotal)} />
+                          <SummaryRow label="Round off (R/O)" value={formatSignedMoney(subtotal.roundOff)} tone={subtotal.roundOff < 0 ? "accent" : "muted"} />
+                        </>
+                      ) : null}
+                      <SummaryRow label="Invoice total" value={formatMoney(subtotal.net)} />
+                    </View>
+                  ) : null}
                 </View>
               );
             })}
@@ -718,6 +738,96 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
               ) : null}
             </View>
 
+            <FormSection title="Trade discounts & round off">
+              <View className="flex-row items-start gap-4">
+                <View className="flex-1">
+                  <FormField
+                    label="Trade Discount (1) (₹)"
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                    value={activeGroup.tradeDiscount1}
+                    onChangeText={tradeDiscount1 =>
+                      updateSupplier(activeGroup.supplier.id, group => ({ ...group, tradeDiscount1 }))
+                    }
+                    error={showErrors ? activeValidation?.adjustments?.tradeDiscount1 : undefined}
+                    testID="trade-discount-1"
+                  />
+                </View>
+                <View className="flex-1">
+                  <FormField
+                    label="Trade Discount (2) (₹)"
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                    value={activeGroup.tradeDiscount2}
+                    onChangeText={tradeDiscount2 =>
+                      updateSupplier(activeGroup.supplier.id, group => ({ ...group, tradeDiscount2 }))
+                    }
+                    error={showErrors ? activeValidation?.adjustments?.tradeDiscount2 : undefined}
+                    testID="trade-discount-2"
+                  />
+                </View>
+              </View>
+              <FormField
+                label="Round off / Others (R/O) (₹)"
+                placeholder="0.00"
+                hint="Negative to deduct (e.g. -0.06) or positive to add."
+                keyboardType="numbers-and-punctuation"
+                value={activeGroup.roundOff}
+                onChangeText={roundOff =>
+                  updateSupplier(activeGroup.supplier.id, group => ({ ...group, roundOff }))
+                }
+                error={showErrors ? activeValidation?.adjustments?.roundOff : undefined}
+                testID="round-off"
+              />
+              {activeSubTotal ? (
+                <View className="gap-2 border-t border-line pt-4 dark:border-line-dark">
+                  <SummaryRow label="Line subtotal" value={formatMoney(activeSubTotal.lineNet)} />
+                  {activeSubTotal.tradeDiscount1 > 0 ? (
+                    <SummaryRow
+                      label="Trade Discount (1)"
+                      value={`−${formatMoney(activeSubTotal.tradeDiscount1)}`}
+                      tone="accent"
+                    />
+                  ) : null}
+                  {activeSubTotal.tradeDiscount2 > 0 ? (
+                    <SummaryRow
+                      label="Trade Discount (2)"
+                      value={`−${formatMoney(activeSubTotal.tradeDiscount2)}`}
+                      tone="accent"
+                    />
+                  ) : null}
+                  <SummaryRow label="Sub total" value={formatMoney(activeSubTotal.subTotal)} />
+                  <View className="flex-row items-center justify-between gap-4 pt-1">
+                    <Text className="min-w-0 flex-1 text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                      Nearest ₹1 round off: {formatSignedMoney(activeSubTotal.suggestedRoundOff)}
+                    </Text>
+                    <ActionButton
+                      label="Round to ₹1"
+                      secondary
+                      compact
+                      onPress={() =>
+                        updateSupplier(activeGroup.supplier.id, group => ({
+                          ...group,
+                          roundOff: signedMoneyInput(activeSubTotal.suggestedRoundOff),
+                        }))
+                      }
+                      testID="auto-round-off"
+                    />
+                  </View>
+                  {activeTotals && activeTotals.roundOff !== 0 ? (
+                    <SummaryRow
+                      label="Round off (R/O)"
+                      value={formatSignedMoney(activeTotals.roundOff)}
+                      tone={activeTotals.roundOff < 0 ? "accent" : "muted"}
+                    />
+                  ) : null}
+                  {activeTotals ? (
+                    <SummaryRow label="Invoice total" value={formatMoney(activeTotals.net)} />
+                  ) : null}
+                </View>
+              ) : null}
+            </FormSection>
+
             <FormSection title="Supplier credit">
               <View className="flex-row items-center justify-between gap-4">
                 <Text className="text-body text-muted dark:text-muted-dark">
@@ -854,6 +964,30 @@ function InvoiceTotals({ totals }: { totals: ReturnType<typeof purchaseTotals> }
         value={totals.discount > 0 ? `−${formatMoney(totals.discount)}` : formatMoney(0)}
         tone={totals.discount > 0 ? "accent" : "default"}
       />
+      {totals.tradeDiscount1 > 0 ? (
+        <SummaryRow
+          label="Trade Discount (1)"
+          value={`−${formatMoney(totals.tradeDiscount1)}`}
+          tone="accent"
+        />
+      ) : null}
+      {totals.tradeDiscount2 > 0 ? (
+        <SummaryRow
+          label="Trade Discount (2)"
+          value={`−${formatMoney(totals.tradeDiscount2)}`}
+          tone="accent"
+        />
+      ) : null}
+      {totals.roundOff !== 0 ? (
+        <>
+          <SummaryRow label="Sub total" value={formatMoney(totals.subTotal)} />
+          <SummaryRow
+            label="Round off (R/O)"
+            value={formatSignedMoney(totals.roundOff)}
+            tone={totals.roundOff < 0 ? "accent" : "muted"}
+          />
+        </>
+      ) : null}
       <SummaryRow label="Invoice total" value={formatMoney(totals.net)} />
       <SummaryRow
         label="Prior credit applied"

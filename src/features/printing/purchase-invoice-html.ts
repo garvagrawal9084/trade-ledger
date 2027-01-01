@@ -134,6 +134,16 @@ function renderSummaryRows(
     .join("");
 }
 
+function formatSignedPrintMoney(
+  minor: number,
+  currency: string,
+  formatMoney: InvoiceFormatters["formatMoney"],
+) {
+  if (minor < 0) return `−${formatMoney(-minor, currency)}`;
+  if (minor > 0) return `+${formatMoney(minor, currency)}`;
+  return formatMoney(0, currency);
+}
+
 function supplierSummaryRows(
   supplier: PurchaseSupplierDetail,
   invoiceStatus: string,
@@ -144,10 +154,33 @@ function supplierSummaryRows(
     supplier.creditAppliedMinor > 0 ||
     supplier.creditEarnedMinor > 0 ||
     supplier.creditBalanceMinor !== null;
+  const hasAdjustments =
+    supplier.tradeDiscount1Minor > 0 ||
+    supplier.tradeDiscount2Minor > 0 ||
+    supplier.roundOffMinor !== 0;
+  const lineNetMinor = supplier.netTotalMinor !== null
+    ? supplier.netTotalMinor + supplier.tradeDiscount1Minor + supplier.tradeDiscount2Minor - supplier.roundOffMinor
+    : null;
+  const subTotalMinor = supplier.netTotalMinor !== null
+    ? supplier.netTotalMinor - supplier.roundOffMinor
+    : null;
   const rows: { label: string; value: string; strong?: boolean; muted?: boolean }[] = [];
 
-  if (hasCredits && supplier.netTotalMinor !== null) {
-    rows.push({ label: "Subtotal", value: formatMoney(supplier.netTotalMinor, currency) });
+  if ((hasCredits || hasAdjustments) && lineNetMinor !== null) {
+    rows.push({ label: "Subtotal", value: formatMoney(lineNetMinor, currency) });
+  }
+  if (supplier.tradeDiscount1Minor > 0) {
+    rows.push({ label: "Trade Discount (1)", value: `−${formatMoney(supplier.tradeDiscount1Minor, currency)}` });
+  }
+  if (supplier.tradeDiscount2Minor > 0) {
+    rows.push({ label: "Trade Discount (2)", value: `−${formatMoney(supplier.tradeDiscount2Minor, currency)}` });
+  }
+  if (supplier.roundOffMinor !== 0 && subTotalMinor !== null) {
+    rows.push({ label: "Sub total", value: formatMoney(subTotalMinor, currency) });
+    rows.push({ label: "Round off (R/O)", value: formatSignedPrintMoney(supplier.roundOffMinor, currency, formatMoney) });
+  }
+  if (hasCredits && hasAdjustments && supplier.netTotalMinor !== null) {
+    rows.push({ label: "Invoice total", value: formatMoney(supplier.netTotalMinor, currency) });
   }
   if (supplier.creditAppliedMinor > 0) {
     rows.push({ label: "Prior credit applied", value: `−${formatMoney(supplier.creditAppliedMinor, currency)}` });
@@ -186,6 +219,16 @@ function grandSummaryRows(
   }
   if (invoice.discountTotalMinor !== null && invoice.discountTotalMinor > 0) {
     rows.push({ label: "Company LESS", value: `−${formatMoney(invoice.discountTotalMinor, currency)}` });
+  }
+  if (invoice.tradeDiscount1TotalMinor > 0) {
+    rows.push({ label: "Trade Discount (1)", value: `−${formatMoney(invoice.tradeDiscount1TotalMinor, currency)}` });
+  }
+  if (invoice.tradeDiscount2TotalMinor > 0) {
+    rows.push({ label: "Trade Discount (2)", value: `−${formatMoney(invoice.tradeDiscount2TotalMinor, currency)}` });
+  }
+  if (invoice.roundOffTotalMinor !== 0 && invoice.netTotalMinor !== null) {
+    rows.push({ label: "Sub total", value: formatMoney(invoice.netTotalMinor - invoice.roundOffTotalMinor, currency) });
+    rows.push({ label: "Round off (R/O)", value: formatSignedPrintMoney(invoice.roundOffTotalMinor, currency, formatMoney) });
   }
   if (invoice.netTotalMinor !== null) {
     rows.push({ label: "Invoice total", value: formatMoney(invoice.netTotalMinor, currency) });

@@ -1,12 +1,12 @@
 import { Router, type Request } from "express";
 import { ApiError } from "../utils/api-error.ts";
-import { parseListOptions, parseRecordId, type ListOptions } from "../validators/master-data.ts";
+import { parseListOptions, parseMasterUpdate, parseRecordId, type ListOptions } from "../validators/master-data.ts";
 
 type MasterDataService = {
   list(options: ListOptions): Promise<unknown>;
   get(id: string): Promise<unknown>;
   create(input: Record<string, unknown>): Promise<unknown>;
-  update(id: string, input: Record<string, unknown>): Promise<unknown>;
+  update(id: string, input: Record<string, unknown>, expectedVersion?: number): Promise<unknown>;
 };
 
 type InputParser = (
@@ -43,8 +43,9 @@ export function createMasterDataRouter(service: MasterDataService, parseInput: I
   router.patch("/:id", async (request, response) => {
     ensureJson(request);
     const id = parseRecordId(request.params.id);
-    const input = parseInput(request.body, "update");
-    response.json({ data: await service.update(id, input) });
+    const { fields, expectedVersion } = parseMasterUpdate(request.body);
+    const input = parseInput(fields, "update");
+    response.json({ data: await service.update(id, input, expectedVersion) });
   });
 
   return router;

@@ -16,6 +16,8 @@ export type MasterListCacheOptions<T extends MasterRecord> = {
   storageKey?: string;
   keepForMs?: number;
   validate?: (value: unknown) => T;
+  isActive?: (record: T) => boolean;
+  searchName?: (record: T) => string;
 };
 
 type CachedPage<T> = { page: Page<T>; fetchedAt: number };
@@ -54,7 +56,7 @@ function keyFor(options: ListOptions) {
 }
 
 export function createMasterListCache<T extends MasterRecord>(options: MasterListCacheOptions<T> = {}) {
-  const { storage, storageKey, validate } = options;
+  const { storage, storageKey, validate, isActive = (record: T) => record.active, searchName = (record: T) => record.name } = options;
   const persistent = !!(storage && storageKey);
   const keepForMs = options.keepForMs ?? (persistent ? Number.POSITIVE_INFINITY : defaultKeepForMs);
   const pages = new Map<string, CachedPage<T>>();
@@ -114,20 +116,32 @@ export function createMasterListCache<T extends MasterRecord>(options: MasterLis
     const now = Date.now();
     let entry = find(listOptions, now);
 
-    // A complete unfiltered page also contains the exact active/inactive subset.
-    if (listOptions.status !== "all" && listOptions.page === 1) {
-      const all = find({ ...listOptions, status: "all" }, now);
-      if (all && all.page.data.length === all.page.pagination.total &&
-        (!entry || all.fetchedAt > entry.fetchedAt)) {
-        const data = all.page.data.filter(record => record.active === (listOptions.status === "active"));
-        entry = {
-          fetchedAt: all.fetchedAt,
-          page: {
-            data,
-            pagination: { page: 1, limit: listOptions.limit, total: data.length, totalPages: Math.ceil(data.length / listOptions.limit) },
-          },
-        };
-      }
+    // A complete, unsearched catalog page can answer searches and narrower filters locally.
+    for (const [key, source] of pages) {
+      if (source.page.data.length !== source.page.pagination.total ||
+        now - source.fetchedAt >= keepForMs || (entry && entry.fetchedAt >= source.fetchedAt)) continue;
+      let sourceOptions: unknown;
+      try { sourceOptions = JSON.parse(key); } catch { continue; }
+      if (!Array.isArray(sourceOptions)) continue;
+      const [search, status, page] = sourceOptions;
+      if (search !== "" || page !== 1 || (status !== "all" && status !== listOptions.status)) continue;
+      const searchText = listOptions.search.trim();
+      const pattern = searchText ? new RegExp(searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : null;
+      const records = source.page.data.filter(record => {
+        const matchesStatus = listOptions.status === "all" ||
+          (listOptions.status === "active" ? isActive(record) : !record.active);
+        return matchesStatus && (!pattern || pattern.test(searchName(record)));
+      });
+      const totalPages = Math.ceil(records.length / listOptions.limit);
+      if (listOptions.page > Math.max(1, totalPages)) continue;
+      const start = (listOptions.page - 1) * listOptions.limit;
+      entry = {
+        fetchedAt: source.fetchedAt,
+        page: {
+          data: records.slice(start, start + listOptions.limit),
+          pagination: { page: listOptions.page, limit: listOptions.limit, total: records.length, totalPages },
+        },
+      };
     }
 
     return entry && { page: entry.page, fresh: now >= entry.fetchedAt && now - entry.fetchedAt < freshForMs };

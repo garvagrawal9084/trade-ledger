@@ -1,10 +1,21 @@
-import { apiRequest, ApiError, readObject } from "@/services/api";
+import { apiRequest, apiSave, apiScreenRead, ApiError, readObject } from "@/services/api";
+import { confirmVersionedRecord, hasMatchingAudit, matchesSavedFields } from "@/services/save-confirmation";
 import type { Discount } from "@/features/products/api";
-import { moneyInput } from "@/utils/money";
+import { moneyInput, signedMoneyInput } from "@/utils/money";
 import type { PurchaseDraft, purchaseTotals } from "./draft";
 
 function readMinor(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new ApiError("Invalid invoice amount returned.", "INVALID_RESPONSE");
+  return value;
+}
+
+function readOptionalZeroMinor(value: unknown) {
+  return value === undefined || value === null ? 0 : readMinor(value);
+}
+
+function readSignedMinor(value: unknown) {
+  if (value === undefined || value === null) return 0;
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) throw new ApiError("Invalid adjustment amount returned.", "INVALID_RESPONSE");
   return value;
 }
 
@@ -20,35 +31,67 @@ export function getCreditBalance(supplierId: string, signal?: AbortSignal) {
 }
 
 function serializeSuppliersBody(draft: PurchaseDraft, totals: ReturnType<typeof purchaseTotals>) {
-  return draft.suppliers.map((group, index) => ({
-    supplierId: group.supplier.id,
-    creditAppliedMinor: totals.suppliers[index].applied,
-    items: totals.suppliers[index].items.map(({ productId, quantity, crateCount, loosePieces, damagedQuantity, unitPriceMinor, less, damageCreditMinor }) => ({
-      productId,
-      quantity,
-      ...(crateCount !== null ? { crateCount, loosePieces: loosePieces ?? 0 } : {}),
-      damagedQuantity,
-      unitPriceMinor,
-      less,
-      damageCreditMinor,
+  return draft.suppliers.map((group, index) => {
+    const supplierTotals = totals.suppliers[index];
+    return {
+      supplierId: group.supplier.id,
+      creditAppliedMinor: supplierTotals.applied,
+      ...(supplierTotals.tradeDiscount1 > 0 ? { tradeDiscount1Minor: supplierTotals.tradeDiscount1 } : {}),
+      ...(supplierTotals.tradeDiscount2 > 0 ? { tradeDiscount2Minor: supplierTotals.tradeDiscount2 } : {}),
+      ...(supplierTotals.roundOff !== 0 ? { roundOffMinor: supplierTotals.roundOff } : {}),
+      items: supplierTotals.items.map(({ productId, quantity, crateCount, loosePieces, damagedQuantity, unitPriceMinor, less, damageCreditMinor }) => ({
+        productId,
+        quantity,
+        ...(crateCount !== null ? { crateCount, loosePieces: loosePieces ?? 0 } : {}),
+        damagedQuantity,
+        unitPriceMinor,
+        less,
+        damageCreditMinor,
+      })),
+    };
+  });
+}
+
+function readCreatedPurchase(payload: unknown) {
+  const data = readObject(readObject(payload).data);
+  if (typeof data.invoiceNumber !== "string" || typeof data.id !== "string" || !Array.isArray(data.suppliers)) throw new ApiError("Invalid invoice response.", "INVALID_RESPONSE");
+  const supplierInvoiceNumber = typeof data.supplierInvoiceNumber === "string" && data.supplierInvoiceNumber.trim() ? data.supplierInvoiceNumber.trim() : null;
+  return { invoiceNumber: data.invoiceNumber, supplierInvoiceNumber, id: data.id, payable: readMinor(data.payableMinor), suppliers: data.suppliers.map(value => {
+    const row = readObject(value);
+    return { ...readSupplier(row), payableMinor: readMinor(row.payableMinor), creditBalanceMinor: readMinor(row.creditBalanceMinor) };
+  }) };
+}
+
+function purchaseConfirmationFields(draft: PurchaseDraft, suppliers: ReturnType<typeof serializeSuppliersBody>) {
+  return {
+    status: "finalized",
+    businessDate: draft.businessDate,
+    supplierInvoiceNumber: draft.invoiceNumber.trim() || null,
+    suppliers: suppliers.map(supplier => ({
+      tradeDiscount1Minor: 0,
+      tradeDiscount2Minor: 0,
+      roundOffMinor: 0,
+      ...supplier,
+      items: supplier.items.map(item => ({ crateCount: null, loosePieces: null, ...item })),
     })),
-  }));
+  };
 }
 
 export function createPurchase(draft: PurchaseDraft, totals: ReturnType<typeof purchaseTotals>, idempotencyKey: string) {
-  return apiRequest("/purchases", payload => {
-    const data = readObject(readObject(payload).data);
-    if (typeof data.invoiceNumber !== "string" || typeof data.id !== "string" || !Array.isArray(data.suppliers)) throw new ApiError("Invalid invoice response.", "INVALID_RESPONSE");
-    const supplierInvoiceNumber = typeof data.supplierInvoiceNumber === "string" && data.supplierInvoiceNumber.trim() ? data.supplierInvoiceNumber.trim() : null;
-    return { invoiceNumber: data.invoiceNumber, supplierInvoiceNumber, id: data.id, payable: readMinor(data.payableMinor), suppliers: data.suppliers.map(value => {
-      const row = readObject(value);
-      return { ...readSupplier(row), payableMinor: readMinor(row.payableMinor), creditBalanceMinor: readMinor(row.creditBalanceMinor) };
-    }) };
-  }, { method: "POST", body: {
-    businessDate: draft.businessDate, idempotencyKey,
-    ...(draft.invoiceNumber.trim() ? { supplierInvoiceNumber: draft.invoiceNumber.trim() } : {}),
-    suppliers: serializeSuppliersBody(draft, totals),
-  } });
+  const suppliers = serializeSuppliersBody(draft, totals);
+  const expected = { ...purchaseConfirmationFields(draft, suppliers), version: 0 };
+  return apiSave("/purchases", readCreatedPurchase, {
+    method: "POST", retrySafe: true, confirmOnConflict: false,
+    body: {
+      businessDate: draft.businessDate, idempotencyKey,
+      ...(draft.invoiceNumber.trim() ? { supplierInvoiceNumber: draft.invoiceNumber.trim() } : {}),
+      suppliers,
+    },
+    confirmation: {
+      path: `/purchases/by-request/${encodeURIComponent(idempotencyKey)}`,
+      decode: payload => matchesSavedFields(readPurchaseDetail(readObject(payload).data), expected) ? readCreatedPurchase(payload) : null,
+    },
+  });
 }
 
 export function editPurchase(
@@ -58,22 +101,39 @@ export function editPurchase(
   totals: ReturnType<typeof purchaseTotals>,
   reason: string,
 ): Promise<PurchaseDetail> {
-  return apiRequest(`/purchases/${encodeURIComponent(id)}`, payload => readPurchaseDetail(readObject(payload).data), {
+  const path = `/purchases/${encodeURIComponent(id)}`;
+  const supplierInvoiceNumber = draft.invoiceNumber.trim();
+  const suppliers = serializeSuppliersBody(draft, totals);
+  const expected = purchaseConfirmationFields(draft, suppliers);
+  return apiSave(path, payload => readPurchaseDetail(readObject(payload).data), {
     method: "PATCH",
+    retrySafe: true,
     body: {
       version,
       businessDate: draft.businessDate,
-      ...(draft.invoiceNumber.trim() ? { supplierInvoiceNumber: draft.invoiceNumber.trim() } : {}),
+      ...(supplierInvoiceNumber ? { supplierInvoiceNumber } : {}),
       reason: reason.trim(),
-      suppliers: serializeSuppliersBody(draft, totals),
+      suppliers,
+    },
+    confirmation: {
+      path,
+      check: record => confirmVersionedRecord(record, id, version,
+        matchesSavedFields(record, expected) && hasMatchingAudit(record, "corrected", reason.trim(), version)),
     },
   });
 }
 
 export function cancelPurchase(id: string, reason: string, version?: number): Promise<PurchaseDetail> {
-  return apiRequest(`/purchases/${encodeURIComponent(id)}/cancel`, payload => readPurchaseDetail(readObject(payload).data), {
+  const path = `/purchases/${encodeURIComponent(id)}`;
+  return apiSave(`${path}/cancel`, payload => readPurchaseDetail(readObject(payload).data), {
     method: "POST",
+    retrySafe: true,
     body: { reason, ...(version === undefined ? {} : { version }) },
+    confirmation: {
+      path,
+      check: record => confirmVersionedRecord(record, id, version,
+        record.status === "cancelled" && hasMatchingAudit(record, "cancelled", reason.trim(), version)),
+    },
   });
 }
 
@@ -133,7 +193,7 @@ export function listPurchases(
   if (filters.productId) params.set("productId", filters.productId);
   if (filters.invoiceNumber?.trim()) params.set("invoiceNumber", filters.invoiceNumber.trim());
 
-  return apiRequest(`/purchases?${params.toString()}`, payload => {
+  return apiScreenRead(`/purchases?${params.toString()}`, payload => {
     const result = readObject(payload);
     const pagination = readObject(result.pagination);
     if (!Array.isArray(result.data) || typeof pagination.totalPages !== "number") throw new ApiError("Invalid purchase list.", "INVALID_RESPONSE");
@@ -142,7 +202,7 @@ export function listPurchases(
       totalPages: pagination.totalPages,
       total: typeof pagination.total === "number" ? pagination.total : result.data.length,
     };
-  }, { signal });
+  }, signal);
 }
 
 function readOptionalMinor(value: unknown) {
@@ -230,6 +290,9 @@ export type PurchaseSupplierDetail = {
   supplierId: string | null;
   supplierName: string;
   supplierInvoiceNumber: string | null;
+  tradeDiscount1Minor: number;
+  tradeDiscount2Minor: number;
+  roundOffMinor: number;
   items: PurchaseLineDetail[];
   netTotalMinor: number | null;
   payableMinor: number | null;
@@ -245,10 +308,20 @@ function readSupplierGroup(value: unknown): PurchaseSupplierDetail {
   const payableMinor = row.payableMinor === null ? null : readMinor(row.payableMinor);
   const paidMinor = row.paidMinor === undefined ? 0 : readMinor(row.paidMinor);
   const outstandingMinor = row.outstandingMinor === undefined ? payableMinor : (row.outstandingMinor === null ? null : readMinor(row.outstandingMinor));
-  return { ...readSupplier(row), items: readItems(row.items),
-    netTotalMinor: row.netTotalMinor === null ? null : readMinor(row.netTotalMinor), payableMinor, paidMinor, outstandingMinor,
-    creditEarnedMinor: readMinor(row.creditEarnedMinor), creditAppliedMinor: readMinor(row.creditAppliedMinor),
-    creditBalanceMinor: row.creditBalanceMinor === null ? null : readMinor(row.creditBalanceMinor) };
+  return {
+    ...readSupplier(row),
+    tradeDiscount1Minor: readOptionalZeroMinor(row.tradeDiscount1Minor),
+    tradeDiscount2Minor: readOptionalZeroMinor(row.tradeDiscount2Minor),
+    roundOffMinor: readSignedMinor(row.roundOffMinor),
+    items: readItems(row.items),
+    netTotalMinor: row.netTotalMinor === null ? null : readMinor(row.netTotalMinor),
+    payableMinor,
+    paidMinor,
+    outstandingMinor,
+    creditEarnedMinor: readMinor(row.creditEarnedMinor),
+    creditAppliedMinor: readMinor(row.creditAppliedMinor),
+    creditBalanceMinor: row.creditBalanceMinor === null ? null : readMinor(row.creditBalanceMinor),
+  };
 }
 
 export type PurchasePaymentRef = {
@@ -319,6 +392,9 @@ export type PurchaseDetail = PurchaseSummary & {
   grossTotalMinor: number | null;
   damageTotalMinor: number | null;
   discountTotalMinor: number | null;
+  tradeDiscount1TotalMinor: number;
+  tradeDiscount2TotalMinor: number;
+  roundOffTotalMinor: number;
   creditEarnedMinor: number;
   creditAppliedMinor: number;
   suppliers: PurchaseSupplierDetail[];
@@ -333,9 +409,15 @@ export function readPurchaseDetail(value: unknown): PurchaseDetail {
   const version = typeof row.version === "number" && Number.isSafeInteger(row.version) && row.version >= 0 ? row.version : 0;
   const creditEarnedMinor = readMinor(row.creditEarnedMinor);
   const creditAppliedMinor = readMinor(row.creditAppliedMinor);
+  const tradeDiscount1TotalMinor = readOptionalZeroMinor(row.tradeDiscount1TotalMinor);
+  const tradeDiscount2TotalMinor = readOptionalZeroMinor(row.tradeDiscount2TotalMinor);
+  const roundOffTotalMinor = readSignedMinor(row.roundOffTotalMinor);
   const suppliers = Array.isArray(row.suppliers) ? row.suppliers.map(readSupplierGroup) : [{
     supplierId: null, supplierName: summary.supplierName,
     supplierInvoiceNumber: typeof row.supplierInvoiceNumber === "string" ? row.supplierInvoiceNumber : null,
+    tradeDiscount1Minor: tradeDiscount1TotalMinor,
+    tradeDiscount2Minor: tradeDiscount2TotalMinor,
+    roundOffMinor: roundOffTotalMinor,
     items: readItems(row.items), netTotalMinor: summary.netTotalMinor, payableMinor: summary.payableMinor,
     paidMinor: summary.paidMinor, outstandingMinor: summary.outstandingMinor,
     creditEarnedMinor, creditAppliedMinor, creditBalanceMinor: null,
@@ -347,6 +429,9 @@ export function readPurchaseDetail(value: unknown): PurchaseDetail {
     grossTotalMinor: readOptionalMinor(row.grossTotalMinor),
     damageTotalMinor: readOptionalMinor(row.damageTotalMinor),
     discountTotalMinor: readOptionalMinor(row.discountTotalMinor),
+    tradeDiscount1TotalMinor,
+    tradeDiscount2TotalMinor,
+    roundOffTotalMinor,
     creditEarnedMinor,
     creditAppliedMinor,
     suppliers,
@@ -364,6 +449,9 @@ export function createEditDraftFromPurchase(detail: PurchaseDetail): PurchaseDra
       .map(supplier => ({
         supplier: { id: supplier.supplierId!, name: supplier.supplierName },
         creditApplied: moneyInput(supplier.creditAppliedMinor),
+        tradeDiscount1: moneyInput(supplier.tradeDiscount1Minor),
+        tradeDiscount2: moneyInput(supplier.tradeDiscount2Minor),
+        roundOff: signedMoneyInput(supplier.roundOffMinor),
         lines: supplier.items.map(item => ({
           supplierPriceId: `${supplier.supplierId}:${item.productId}`,
           productId: item.productId,
@@ -389,5 +477,5 @@ export function createEditDraftFromPurchase(detail: PurchaseDetail): PurchaseDra
 }
 
 export function getPurchase(id: string, signal?: AbortSignal): Promise<PurchaseDetail> {
-  return apiRequest(`/purchases/${encodeURIComponent(id)}`, payload => readPurchaseDetail(readObject(payload).data), { signal });
+  return apiScreenRead(`/purchases/${encodeURIComponent(id)}`, payload => readPurchaseDetail(readObject(payload).data), signal);
 }

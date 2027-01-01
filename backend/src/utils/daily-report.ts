@@ -1,6 +1,6 @@
 import { invalidInput, ApiError } from "./api-error.ts";
 import { computeOutstandingMinor, isValidBusinessDate } from "./payment-validation.ts";
-import { sumMinorAmounts } from "./purchase-calculation.ts";
+import { sumMinorAmounts, sumSignedMinorAmounts } from "./purchase-calculation.ts";
 
 export type DailyPurchaseRecord = {
   id: string;
@@ -9,6 +9,9 @@ export type DailyPurchaseRecord = {
   grossTotalMinor: number | null;
   damageTotalMinor: number | null;
   discountTotalMinor: number | null;
+  tradeDiscount1TotalMinor?: number | null;
+  tradeDiscount2TotalMinor?: number | null;
+  roundOffTotalMinor?: number | null;
   netTotalMinor: number | null;
   creditEarnedMinor: number;
   creditAppliedMinor: number;
@@ -78,6 +81,8 @@ export type DailyReport = {
     cancelledCount: number;
     grossTotalMinor: number;
     discountTotalMinor: number;
+    tradeDiscountTotalMinor: number;
+    roundOffTotalMinor: number;
     damageDeductionTotalMinor: number;
     netTotalMinor: number;
     damageCreditEarnedMinor: number;
@@ -219,6 +224,10 @@ export function buildDailyReport(params: {
 
   const grossTotalMinor = sumMinorAmounts(finalizedPurchases.map(p => p.grossTotalMinor ?? 0));
   const discountTotalMinor = sumMinorAmounts(finalizedPurchases.map(p => p.discountTotalMinor ?? 0));
+  const tradeDiscountTotalMinor = sumMinorAmounts(
+    finalizedPurchases.map(p => sumMinorAmounts([p.tradeDiscount1TotalMinor ?? 0, p.tradeDiscount2TotalMinor ?? 0])),
+  );
+  const roundOffTotalMinor = sumSignedMinorAmounts(finalizedPurchases.map(p => p.roundOffTotalMinor ?? 0));
   const damageDeductionTotalMinor = sumMinorAmounts(finalizedPurchases.map(p => p.damageTotalMinor ?? 0));
   const netTotalMinor = sumMinorAmounts(finalizedPurchases.map(p => p.netTotalMinor ?? 0));
   const damageCreditEarnedMinor = sumMinorAmounts(finalizedPurchases.map(p => p.creditEarnedMinor));
@@ -383,6 +392,8 @@ export function buildDailyReport(params: {
       cancelledCount: cancelledPurchaseCount,
       grossTotalMinor,
       discountTotalMinor,
+      tradeDiscountTotalMinor,
+      roundOffTotalMinor,
       damageDeductionTotalMinor,
       netTotalMinor,
       damageCreditEarnedMinor,

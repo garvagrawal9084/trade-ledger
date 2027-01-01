@@ -3,6 +3,7 @@ import { ApiError } from "../utils/api-error.ts";
 import type { ListOptions } from "../validators/master-data.ts";
 
 type MasterFields = {
+  __v?: number;
   name: string;
   active: boolean;
   createdAt: Date;
@@ -16,6 +17,7 @@ export function serializeMasterRecord(document: MasterDocument) {
     id: document._id.toHexString(),
     name: document.name,
     active: document.active,
+    version: document.__v ?? 0,
     createdAt: document.createdAt.toISOString(),
     updatedAt: document.updatedAt.toISOString(),
   };
@@ -75,8 +77,11 @@ export function createMasterDataService<Raw extends MasterFields, Response>(
       return serialize(record);
     },
 
-    async update(id: string, fields: Record<string, unknown>) {
+    async update(id: string, fields: Record<string, unknown>, expectedVersion?: number) {
       const record = await findRecord(id);
+      if (expectedVersion !== undefined && (record.__v ?? 0) !== expectedVersion) {
+        throw new ApiError(409, "CONFLICT", "This record changed. Refresh it and try again.");
+      }
       record.set(fields);
       await record.save();
       return serialize(record);

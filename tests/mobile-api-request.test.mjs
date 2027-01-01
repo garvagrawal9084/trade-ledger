@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ApiError, requestJson } from "../src/services/api-request.ts";
+import { ApiError, invalidateScreenReads, requestJson } from "../src/services/api-request.ts";
 
 const url = "https://example.com/products";
 const data = { data: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 } };
@@ -64,7 +64,7 @@ test("a stalled read is timed out and retried even if fetch does not reject on a
   });
 
   const result = requestJson(url);
-  t.mock.timers.tick(6999);
+  t.mock.timers.tick(4499);
   assert.equal(firstSignal.aborted, false);
   t.mock.timers.tick(1);
   await new Promise(resolve => setImmediate(resolve));
@@ -72,6 +72,57 @@ test("a stalled read is timed out and retried even if fetch does not reject on a
   t.mock.timers.tick(500);
   assert.deepEqual(await result, data);
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("recent screen reads reuse a response and expire or refresh explicitly", async t => {
+  invalidateScreenReads();
+  let now = 1_000;
+  t.mock.method(Date, "now", () => now);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: ++calls }));
+  const options = { screenCache: true };
+  assert.deepEqual(await requestJson(url, options), { data: 1 });
+  assert.deepEqual(await requestJson(url, options), { data: 1 });
+  assert.deepEqual(await requestJson(`${url}?page=2`, options), { data: 2 });
+  now += 20_000;
+  assert.deepEqual(await requestJson(url, options), { data: 3 });
+  invalidateScreenReads();
+  assert.deepEqual(await requestJson(url, options), { data: 4 });
+  assert.equal(calls, 4);
+  invalidateScreenReads();
+});
+
+test("screen cache is invalidated by a write and an older in-flight read cannot repopulate it", async t => {
+  invalidateScreenReads();
+  let completeOld;
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    if (options.method === "POST") return Response.json({ data: "saved" });
+    if (++reads === 1) return new Promise(resolve => { completeOld = resolve; });
+    return Response.json({ data: "new" });
+  });
+  const cachedRead = { screenCache: true };
+  const old = requestJson(url, cachedRead);
+  await requestJson(url, { method: "POST", body: {} });
+  assert.deepEqual(await requestJson(url, cachedRead), { data: "new" });
+  completeOld(Response.json({ data: "old" }));
+  assert.deepEqual(await old, { data: "old" });
+  assert.deepEqual(await requestJson(url, cachedRead), { data: "new" });
+  assert.equal(reads, 2);
+  invalidateScreenReads();
+});
+
+test("financial confirmation reads and explicit uncached reads always use the server", async t => {
+  invalidateScreenReads();
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: ++calls }));
+  await requestJson(url, { screenCache: true });
+  assert.deepEqual(await requestJson(url, { timeoutMs: 3500 }), { data: 2 });
+  assert.deepEqual(await requestJson(url), { data: 3 });
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(requestJson(url, { screenCache: true, signal: controller.signal }), hasError("REQUEST_CANCELLED", undefined));
+  invalidateScreenReads();
 });
 
 test("concurrent reads share a request and one caller can cancel independently", async t => {

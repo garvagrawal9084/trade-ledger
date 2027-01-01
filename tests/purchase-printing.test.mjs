@@ -49,6 +49,9 @@ const sampleInvoice = {
   grossTotalMinor: 500000,
   damageTotalMinor: 0,
   discountTotalMinor: 50000,
+  tradeDiscount1TotalMinor: 0,
+  tradeDiscount2TotalMinor: 0,
+  roundOffTotalMinor: 0,
   netTotalMinor: 450000,
   payableMinor: 420000,
   paidMinor: 200000,
@@ -60,6 +63,9 @@ const sampleInvoice = {
       supplierId: "sup-1",
       supplierName: "Alpha Dairy <Fresh & Co>",
       supplierInvoiceNumber: "SUP-INV/9",
+      tradeDiscount1Minor: 0,
+      tradeDiscount2Minor: 0,
+      roundOffMinor: 0,
       items: [
         {
           productId: "prod-1",
@@ -407,4 +413,53 @@ test("crate purchase lines render package columns on A4 and piece breakdowns on 
   });
   assert.ok(slipHtml.includes("28 pcs (2 crates × 12 + 4 pcs) × ₹20.00"));
   assert.ok(slipHtml.includes("3 pcs dmg"));
+});
+
+test("trade discounts and signed round-off print on sheet and slip layouts", () => {
+  const discountedInvoice = {
+    ...sampleInvoice,
+    grossTotalMinor: 6258290,
+    discountTotalMinor: 85296,
+    tradeDiscount1TotalMinor: 191750,
+    tradeDiscount2TotalMinor: 185438,
+    roundOffTotalMinor: -6,
+    netTotalMinor: 5795800,
+    payableMinor: 5795800,
+    paidMinor: 0,
+    outstandingMinor: 5795800,
+    creditEarnedMinor: 0,
+    creditAppliedMinor: 0,
+    payments: [],
+    suppliers: [{
+      ...sampleInvoice.suppliers[0],
+      tradeDiscount1Minor: 191750,
+      tradeDiscount2Minor: 185438,
+      roundOffMinor: -6,
+      netTotalMinor: 5795800,
+      payableMinor: 5795800,
+      paidMinor: 0,
+      outstandingMinor: 5795800,
+      creditEarnedMinor: 0,
+      creditAppliedMinor: 0,
+      creditBalanceMinor: 0,
+    }],
+  };
+
+  for (const sizeId of ["a4", "thermal80"]) {
+    const preset = getPaperSize(sizeId);
+    const html = buildPurchaseInvoiceHtml(discountedInvoice, defaultPrintSettings, preset, {
+      formatMoney,
+      formatBusinessDate,
+      pageHeightMm: preset.heightMm ?? 220,
+    });
+    assert.ok(html.includes("Trade Discount (1)"));
+    assert.ok(html.includes("−₹1,917.50"));
+    assert.ok(html.includes("Trade Discount (2)"));
+    assert.ok(html.includes("−₹1,854.38"));
+    assert.ok(html.includes("Sub total"));
+    assert.ok(html.includes("₹57,958.06"));
+    assert.ok(html.includes("Round off (R/O)"));
+    assert.ok(html.includes("−₹0.06"));
+    assert.ok(html.includes("₹57,958.00"));
+  }
 });

@@ -17,7 +17,7 @@ import {
   getDamageHandover,
   type DamageHandoverDetail,
 } from "@/features/sales/damage-handover-api";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
@@ -77,6 +77,7 @@ export default function DamageHandoverDetailScreen() {
   }, [loadHandover, reload]));
 
   function refresh() {
+    invalidateScreenReads();
     setRefreshing(true);
     setReload(value => value + 1);
   }

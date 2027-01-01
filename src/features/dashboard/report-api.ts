@@ -1,4 +1,4 @@
-import { ApiError, apiRequest, readObject } from "@/services/api";
+import { ApiError, apiRequest, apiScreenRead, readObject } from "@/services/api";
 import { getPurchase, type PurchaseDetail } from "@/features/purchases/purchase-api";
 import { getDriverSale, type DriverSaleDetail } from "@/features/sales/driver-sale-api";
 import {
@@ -179,21 +179,24 @@ async function fetchDailyReportFallback(businessDate: string, signal?: AbortSign
 }
 
 export async function getDailyReport(businessDate: string, signal?: AbortSignal): Promise<DailyReportResult> {
+  const query = `businessDate=${encodeURIComponent(businessDate)}`;
+  const decode = (payload: unknown) => {
+    try {
+      const report = decodeDailyReport(payload);
+      if (report.businessDate !== businessDate) throw new Error("The server returned a report for a different date.");
+      return report;
+    } catch (error) {
+      throw new ApiError(error instanceof Error ? error.message : "Invalid daily report returned.", "INVALID_RESPONSE");
+    }
+  };
   try {
-    const report = await apiRequest(
-      `/reports/daily?businessDate=${encodeURIComponent(businessDate)}`,
-      (payload) => {
-        try {
-          return decodeDailyReport(payload);
-        } catch (error) {
-          throw new ApiError(
-            error instanceof Error ? error.message : "Invalid daily report returned.",
-            "INVALID_RESPONSE",
-          );
-        }
-      },
-      { signal },
-    );
+    let report;
+    try {
+      report = await apiScreenRead(`/reports/daily/summary?${query}`, decode, signal);
+    } catch (error) {
+      if (signal?.aborted || !(error instanceof ApiError) || error.status !== 404) throw error;
+      report = await apiScreenRead(`/reports/daily?${query}`, decode, signal);
+    }
     return { report, source: "server", truncated: false, missingPurchaseBreakdown: false };
   } catch (error) {
     if (signal?.aborted) throw error;

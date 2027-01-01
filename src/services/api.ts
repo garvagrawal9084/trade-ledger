@@ -1,8 +1,9 @@
 import Constants from "expo-constants";
 import { resolveApiUrl } from "./api-url";
-import { ApiError, requestJson, type RequestOptions } from "./api-request";
+import { ApiError, discardScreenRead, invalidateScreenReads, requestJson, type RequestOptions } from "./api-request";
+import { saveConfirmationTimeoutMs, saveWithConfirmation, transactionSaveTimeoutMs } from "./save-confirmation";
 
-export { ApiError } from "./api-request";
+export { ApiError, invalidateScreenReads } from "./api-request";
 
 function getApiUrl() {
   const isWeb = process.env.EXPO_OS === "web";
@@ -33,10 +34,13 @@ export async function apiRequest<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const method = options.method ?? "GET";
+  let url: string | undefined;
   try {
-    return decode(await requestJson(`${getApiUrl()}${path}`, options));
+    url = `${getApiUrl()}${path}`;
+    return decode(await requestJson(url, options));
   } catch (error) {
     if (options.signal?.aborted) throw error;
+    if (url && options.screenCache) discardScreenRead(url);
     const failure = error instanceof ApiError ? error : new ApiError(
       "The backend returned an unexpected response.",
       "INVALID_RESPONSE",
@@ -51,6 +55,32 @@ export async function apiRequest<T>(
     });
     throw failure;
   }
+}
+
+// Read-only screens can reuse recent responses while writes and explicit refreshes invalidate them.
+export function apiScreenRead<T>(path: string, decode: (response: unknown) => T, signal?: AbortSignal) {
+  return apiRequest(path, decode, { signal, screenCache: true });
+}
+
+export function apiSave<T>(path: string, decode: (response: unknown) => T, options: {
+  method: "POST" | "PATCH";
+  body: unknown;
+  retrySafe: boolean;
+  confirmOnConflict?: boolean;
+  timeoutMs?: number;
+  confirmation?: { path: string; check: (record: T) => T | null } | { path: string; decode: (response: unknown) => T | null };
+}): Promise<T> {
+  const { method, body, retrySafe, confirmOnConflict, confirmation, timeoutMs = transactionSaveTimeoutMs } = options;
+  return saveWithConfirmation({
+    submit: () => apiRequest(path, decode, { method, body, timeoutMs }),
+    confirm: confirmation && (async () => {
+      const readOptions = { timeoutMs: saveConfirmationTimeoutMs };
+      if ("decode" in confirmation) return apiRequest(confirmation.path, confirmation.decode, readOptions);
+      return confirmation.check(await apiRequest(confirmation.path, decode, readOptions));
+    }),
+    retrySafe,
+    confirmOnConflict,
+  }).finally(invalidateScreenReads);
 }
 
 export function errorMessage(error: unknown) {

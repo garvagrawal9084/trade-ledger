@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { StatePanel } from "@/components/ui/state-panel";
 import { DispatchFormScreen } from "@/features/sales/dispatch-form-screen";
 import { getDriverSale, type DriverSaleDetail } from "@/features/sales/driver-sale-api";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 
 export default function EditDriverDispatchScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -40,7 +40,7 @@ export default function EditDriverDispatchScreen() {
           title={error ? "Unable to edit invoice" : "Loading invoice…"}
           message={error ?? undefined}
           actionLabel={error && error !== "Cancelled invoices cannot be edited." ? "Try again" : undefined}
-          onAction={() => setReload(value => value + 1)}
+          onAction={() => { invalidateScreenReads(); setReload(value => value + 1); }}
         />
       </>
     );

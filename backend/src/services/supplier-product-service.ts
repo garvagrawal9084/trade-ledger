@@ -5,6 +5,7 @@ import type { SupplierProductListOptions } from "../validators/master-data.ts";
 
 type JoinedTerm = {
   _id: Types.ObjectId;
+  __v?: number;
   supplierId: Types.ObjectId;
   productId: Types.ObjectId;
   purchasePriceMinor: number;
@@ -32,7 +33,7 @@ function serialize(term: JoinedTerm) {
     unit: term.product.unit ?? null, piecesPerCrate: term.product.piecesPerCrate ?? null, currency: term.product.currency,
     purchasePriceMinor: term.purchasePriceMinor,
     less: { type: term.less.type, percentage: term.less.percentage?.toString() ?? null, amountMinor: term.less.amountMinor ?? null },
-    active: term.active, createdAt: term.createdAt.toISOString(), updatedAt: term.updatedAt.toISOString(),
+    active: term.active, version: term.__v ?? 0, createdAt: term.createdAt.toISOString(), updatedAt: term.updatedAt.toISOString(),
   };
 }
 
@@ -76,9 +77,12 @@ export const supplierProductService = {
     const term = await SupplierProduct.create(fields);
     return get(term.id);
   },
-  async update(id: string, fields: Record<string, unknown>) {
+  async update(id: string, fields: Record<string, unknown>, expectedVersion?: number) {
     const term = await SupplierProduct.findById(id);
     if (!term) throw new ApiError(404, "NOT_FOUND", "Supplier product pricing not found.");
+    if (expectedVersion !== undefined && (term.__v ?? 0) !== expectedVersion) {
+      throw new ApiError(409, "CONFLICT", "This pricing record changed. Refresh it and try again.");
+    }
     if (fields.active === true) await requireActiveReferences(term.productId, term.supplierId);
     term.set(fields);
     await term.save();

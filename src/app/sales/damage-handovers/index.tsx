@@ -13,7 +13,7 @@ import {
   listPendingDamage,
   type DamageHandoverStatus,
 } from "@/features/sales/damage-handover-api";
-import { errorMessage } from "@/services/api";
+import { errorMessage, invalidateScreenReads } from "@/services/api";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney } from "@/utils/money";
@@ -47,14 +47,10 @@ export default function DamageHandoversScreen() {
     const controller = new AbortController();
     setError(null);
     setRefreshing(true);
-    Promise.all([
-      listDamageHandovers(page, { status }, controller.signal),
-      listPendingDamage(1, { limit: 1 }, controller.signal).catch(() => null),
-    ])
-      .then(([value, pending]) => {
+    listDamageHandovers(page, { status }, controller.signal)
+      .then(value => {
         if (!controller.signal.aborted) {
           setResponse({ status, page, result: value });
-          setPendingCount(pending ? pending.total : null);
           setError(null);
         }
       })
@@ -68,6 +64,21 @@ export default function DamageHandoversScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Manual refresh restarts the focused request.
   }, [page, status, reload]));
 
+  // The optional pending badge must not delay the list or refetch on every page/filter change.
+  useFocusEffect(useCallback(() => {
+    const controller = new AbortController();
+    listPendingDamage(1, { limit: 1 }, controller.signal, true)
+      .then(value => { if (!controller.signal.aborted) setPendingCount(value.total); })
+      .catch(() => { if (!controller.signal.aborted) setPendingCount(null); });
+    return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Refresh the badge on manual reload and focus.
+  }, [reload]));
+
+  function refresh() {
+    invalidateScreenReads();
+    setReload(value => value + 1);
+  }
+
   return (
     <View className="flex-1 bg-canvas dark:bg-canvas-dark">
       <FlatList
@@ -77,7 +88,7 @@ export default function DamageHandoversScreen() {
         data={result?.data ?? []}
         keyExtractor={item => item.id}
         refreshing={refreshing && !!result}
-        onRefresh={() => setReload(value => value + 1)}
+        onRefresh={refresh}
         ListHeaderComponent={(
           <View className="gap-4 pb-2">
             {pendingCount !== null && pendingCount > 0 ? (
@@ -140,7 +151,7 @@ export default function DamageHandoversScreen() {
                 <Text accessibilityRole="alert" className="text-meta text-danger dark:text-danger-dark">
                   Showing last loaded handovers. {error}
                 </Text>
-                <ActionButton label="Try again" secondary compact onPress={() => setReload(value => value + 1)} />
+                <ActionButton label="Try again" secondary compact onPress={refresh} />
               </View>
             ) : null}
           </View>
@@ -214,7 +225,7 @@ export default function DamageHandoversScreen() {
               title="Unable to load damage handovers"
               message={error}
               actionLabel="Try again"
-              onAction={() => setReload(value => value + 1)}
+              onAction={refresh}
             />
           ) : result ? (
             <StatePanel
