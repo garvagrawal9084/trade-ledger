@@ -74,17 +74,11 @@ function printHtmlOnWeb(html: string): Promise<PrintResult> {
   });
 }
 
-function stageNamedPdf(sourceUri: string, fileName: string) {
+async function stageNamedPdf(base64: string, fileName: string): Promise<string> {
   const safeName = fileName.replace(/[^a-zA-Z0-9._-]+/g, "-");
-  try {
-    const source = new File(sourceUri);
-    const target = new File(Paths.cache, safeName);
-    source.copySync(target, { overwrite: true });
-    return target.uri;
-  } catch {
-    console.warn("[printing] Failed to stage named PDF copy; using generated URI");
-    return sourceUri;
-  }
+  const target = new File(Paths.cache, safeName);
+  await target.write(base64, { encoding: "base64" });
+  return target.uri;
 }
 
 export async function printInvoiceDocument(
@@ -133,9 +127,14 @@ export async function downloadInvoicePdf(
       width: metrics.widthPt,
       height: metrics.heightPt,
       ...(process.env.EXPO_OS === "ios" ? { margins: metrics.marginsPt } : {}),
-      base64: false,
+      // Expo Go on Android can generate PDFs outside the project's scoped
+      // cache, where FileSystem and Sharing cannot read them.
+      base64: true,
     });
-    const shareUri = stageNamedPdf(file.uri, fileName);
+    if (!file.base64) {
+      throw new Error("Unable to create the PDF. Please try again.");
+    }
+    const shareUri = await stageNamedPdf(file.base64, fileName);
     const canShare = await Sharing.isAvailableAsync();
     if (!canShare) {
       return { status: "saved", uri: shareUri };
@@ -147,7 +146,10 @@ export async function downloadInvoicePdf(
     });
     return { status: "shared", uri: shareUri };
   } catch (error) {
-    console.warn("[printing] PDF generation or sharing failed", { paperSize: preset.id });
+    console.warn("[printing] PDF generation or sharing failed", {
+      paperSize: preset.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
     throw error;
   }
 }
