@@ -934,7 +934,7 @@ export async function savePurchase(input: ReturnType<typeof parsePurchaseInput>)
       const invoiceRef = input.legacy ? groups[0].supplier.supplierInvoiceNumber : (input.supplierInvoiceNumber || undefined);
       const [purchase] = await Purchase.create([{ businessDate: input.businessDate, invoiceNumber: `PUR-${String(counter!.sequence).padStart(6, "0")}`,
         idempotencyKey: input.idempotencyKey, supplierName: groups.map(group => group.supplier.supplierName).join(", "),
-        ...(groups.length === 1 ? groups[0].supplier : {}),
+        ...(groups.length === 1 ? { supplierId: groups[0].supplier.supplierId } : {}),
         ...(invoiceRef ? { supplierInvoiceNumber: invoiceRef } : {}),
         ...(input.legacy ? {} : { suppliers: groups.map(group => group.supplier) }),
         items: groups.flatMap(group => group.lines.map(line => input.legacy ? line : { ...line, supplierId: group.supplier.supplierId })),

@@ -79,6 +79,9 @@ test("existing purchase collections can be upgraded to support supplier groups",
   delete previousProduct.$jsonSchema.properties?.piecesPerCrate;
   await database.command({ collMod: "products", validator: previousProduct });
   const previous = createCollectionValidator(Purchase.schema);
+  delete previous.$jsonSchema.properties?.tradeDiscount1TotalMinor;
+  delete previous.$jsonSchema.properties?.tradeDiscount2TotalMinor;
+  delete previous.$jsonSchema.properties?.roundOffTotalMinor;
   delete previous.$jsonSchema.properties?.items?.items?.properties?.piecesPerCrate;
   delete previous.$jsonSchema.properties?.items?.items?.properties?.crateCount;
   delete previous.$jsonSchema.properties?.items?.items?.properties?.loosePieces;
