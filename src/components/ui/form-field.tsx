@@ -9,6 +9,7 @@ type Props = TextInputProps & {
   hint?: string;
   leadingIcon?: SymbolViewProps["name"];
   clearable?: boolean;
+  compact?: boolean;
   onClear?: () => void;
 };
 
@@ -18,6 +19,7 @@ export function FormField({
   hint,
   leadingIcon,
   clearable,
+  compact,
   onClear,
   onFocus,
   onBlur,
@@ -37,12 +39,12 @@ export function FormField({
       : undefined;
 
   return (
-    <View className="gap-2">
+    <View className={compact ? "gap-1" : "gap-2"}>
       {label ? (
-        <Text className="text-body font-semibold text-ink dark:text-ink-dark">{label}</Text>
+        <Text className={`${compact ? "text-meta" : "text-body"} font-semibold text-ink dark:text-ink-dark`}>{label}</Text>
       ) : null}
       <View
-        className={`min-h-14 flex-row gap-2 rounded-xl border bg-panel px-4 dark:bg-panel-dark ${
+        className={`${compact ? "min-h-12 px-3" : "min-h-14 px-4"} flex-row gap-2 rounded-xl border bg-panel dark:bg-panel-dark ${
           inputProps.multiline ? "items-start" : "items-center"
         }`}
         style={{ borderCurve: "continuous", borderColor, boxShadow: ringShadow }}
@@ -63,7 +65,7 @@ export function FormField({
           selectionColor={colors.accent}
           onFocus={event => { setFocused(true); onFocus?.(event); }}
           onBlur={event => { setFocused(false); onBlur?.(event); }}
-          className="min-h-14 flex-1 py-2 text-body text-ink dark:text-ink-dark"
+          className={`${compact ? "min-h-12" : "min-h-14"} flex-1 py-2 text-body text-ink dark:text-ink-dark`}
           style={style}
         />
         {clearable && typeof value === "string" && value.length > 0 && onClear ? (

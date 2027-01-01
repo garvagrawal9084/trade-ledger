@@ -42,8 +42,9 @@ export function CatalogPicker<T extends MasterRecord>({
         keyExtractor={record => record.id}
         refreshing={list.refreshing && !!results}
         onRefresh={list.refresh}
+        stickyHeaderIndices={multiple ? [0] : undefined}
         ListHeaderComponent={(
-          <View className="gap-4 pb-2">
+          <View className="gap-3 bg-canvas pb-3 dark:bg-canvas-dark">
             <FormField
               accessibilityLabel={`Search ${plural}`}
               value={list.search}

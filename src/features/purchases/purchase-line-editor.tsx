@@ -40,10 +40,24 @@ export function PurchaseLineEditor({ line, errors, onChange, onRemove }: Props) 
     ? cratePriceMinor(parsedPriceMinor, line.piecesPerCrate!)
     : null;
   const preview = previewPurchaseLine(line);
+  const priceField = (
+    <FormField
+      compact
+      label={isCrate ? "Price / pc (₹)" : "Unit price (₹)"}
+      hint={perCrateMinor !== null ? `${formatMoney(perCrateMinor)} per crate` : undefined}
+      placeholder="0.00"
+      keyboardType="decimal-pad"
+      selectTextOnFocus
+      value={line.unitPrice}
+      onChangeText={unitPrice => onChange({ unitPrice })}
+      error={errors?.unitPrice}
+      testID={`price-${line.productId}`}
+    />
+  );
 
   return (
     <View
-      className="gap-4 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
+      className="gap-3 rounded-2xl border border-line bg-panel p-3 dark:border-line-dark dark:bg-panel-dark"
       style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
     >
       <View className="flex-row items-start justify-between gap-4">
@@ -67,13 +81,15 @@ export function PurchaseLineEditor({ line, errors, onChange, onRemove }: Props) 
       </View>
 
       {isCrate ? (
-        <View className="gap-4">
-          <View className="flex-row items-start gap-4">
+        <View className="gap-3">
+          <View className="flex-row items-start gap-3">
             <View className="flex-1">
               <FormField
+                compact
                 label="Crates"
                 placeholder="0"
                 keyboardType="number-pad"
+                selectTextOnFocus
                 value={line.crateCount}
                 onChangeText={crateCount => onChange({ crateCount })}
                 error={errors?.crateCount}
@@ -82,9 +98,11 @@ export function PurchaseLineEditor({ line, errors, onChange, onRemove }: Props) 
             </View>
             <View className="flex-1">
               <FormField
+                compact
                 label="Loose pcs (opt.)"
                 placeholder="0"
                 keyboardType="number-pad"
+                selectTextOnFocus
                 value={line.loosePieces}
                 onChangeText={loosePieces => onChange({ loosePieces })}
                 error={errors?.loosePieces}
@@ -94,7 +112,7 @@ export function PurchaseLineEditor({ line, errors, onChange, onRemove }: Props) 
           </View>
 
           <View
-            className="flex-row items-center justify-between gap-4 rounded-xl border border-line bg-surface px-4 py-2 dark:border-line-dark dark:bg-surface-dark"
+            className="flex-row items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2 dark:bg-surface-dark"
             style={{ borderCurve: "continuous" }}
             testID={`crate-total-${line.productId}`}
           >
@@ -119,24 +137,32 @@ export function PurchaseLineEditor({ line, errors, onChange, onRemove }: Props) 
             </Text>
           </View>
 
-          <FormField
-            label="Damaged qty (pcs)"
-            placeholder="0"
-            hint="Enter damaged pieces out of total pieces received."
-            keyboardType="decimal-pad"
-            value={line.damagedQuantity}
-            onChangeText={damagedQuantity => onChange({ damagedQuantity })}
-            error={errors?.damagedQuantity}
-            testID={`damage-${line.productId}`}
-          />
+          <View className="flex-row items-start gap-3">
+            <View className="flex-1">
+              <FormField
+                compact
+                label="Damaged pcs"
+                placeholder="0"
+                keyboardType="decimal-pad"
+                selectTextOnFocus
+                value={line.damagedQuantity}
+                onChangeText={damagedQuantity => onChange({ damagedQuantity })}
+                error={errors?.damagedQuantity}
+                testID={`damage-${line.productId}`}
+              />
+            </View>
+            <View className="flex-1">{priceField}</View>
+          </View>
         </View>
       ) : (
-        <View className="flex-row items-start gap-4">
+        <View className="flex-row items-start gap-3">
           <View className="flex-1">
             <FormField
+              compact
               label="Quantity"
               placeholder="0"
               keyboardType="decimal-pad"
+              selectTextOnFocus
               value={line.quantity}
               onChangeText={quantity => onChange({ quantity })}
               error={errors?.quantity}
@@ -145,9 +171,11 @@ export function PurchaseLineEditor({ line, errors, onChange, onRemove }: Props) 
           </View>
           <View className="flex-1">
             <FormField
+              compact
               label="Damaged qty"
               placeholder="0"
               keyboardType="decimal-pad"
+              selectTextOnFocus
               value={line.damagedQuantity}
               onChangeText={damagedQuantity => onChange({ damagedQuantity })}
               error={errors?.damagedQuantity}
@@ -157,19 +185,10 @@ export function PurchaseLineEditor({ line, errors, onChange, onRemove }: Props) 
         </View>
       )}
 
-      <FormField
-        label={isCrate ? "Purchase price per piece (₹)" : "Purchase unit price (₹)"}
-        hint={perCrateMinor !== null ? `${formatMoney(perCrateMinor)} per crate (${line.piecesPerCrate} pcs)` : undefined}
-        placeholder="0.00"
-        keyboardType="decimal-pad"
-        value={line.unitPrice}
-        onChangeText={unitPrice => onChange({ unitPrice })}
-        error={errors?.unitPrice}
-        testID={`price-${line.productId}`}
-      />
+      {!isCrate ? priceField : null}
 
       <View className="gap-2">
-        <Text className="text-body font-semibold text-ink dark:text-ink-dark">Company LESS</Text>
+        <Text className="text-meta font-semibold text-ink dark:text-ink-dark">Company LESS</Text>
         <View
           className="rounded-xl border border-line bg-canvas px-4 py-2 dark:border-line-dark dark:bg-canvas-dark"
           style={{ borderCurve: "continuous" }}
@@ -196,31 +215,41 @@ export function PurchaseLineEditor({ line, errors, onChange, onRemove }: Props) 
         ) : null}
       </View>
 
-      {numericDiscount ? (
-        <FormField
-          label={line.discountMode === "percentage" ? "Discount percentage (%)" : "Discount amount (₹)"}
-          placeholder="0.00"
-          keyboardType="decimal-pad"
-          value={line.discountValue}
-          onChangeText={discountValue => onChange({ discountValue })}
-          error={errors?.discountValue}
-          testID={`discount-value-${line.productId}`}
-        />
-      ) : null}
+      <View className="flex-row items-start gap-3">
+        {numericDiscount ? (
+          <View className="flex-1">
+            <FormField
+              compact
+              label={line.discountMode === "percentage" ? "LESS (%)" : "LESS (₹)"}
+              placeholder="0.00"
+              keyboardType="decimal-pad"
+              selectTextOnFocus
+              value={line.discountValue}
+              onChangeText={discountValue => onChange({ discountValue })}
+              error={errors?.discountValue}
+              testID={`discount-value-${line.productId}`}
+            />
+          </View>
+        ) : null}
 
-      <FormField
-        label="Damage credit (₹)"
-        hint="Carried forward for future purchases with this supplier."
-        value={line.damageCredit}
-        keyboardType="decimal-pad"
-        onChangeText={damageCredit => onChange({ damageCredit })}
-        error={errors?.damageCredit}
-        testID={`damage-credit-${line.productId}`}
-      />
+        <View className="flex-1">
+          <FormField
+            compact
+            label="Damage credit (₹)"
+            hint="Credit carried forward."
+            value={line.damageCredit}
+            keyboardType="decimal-pad"
+            selectTextOnFocus
+            onChangeText={damageCredit => onChange({ damageCredit })}
+            error={errors?.damageCredit}
+            testID={`damage-credit-${line.productId}`}
+          />
+        </View>
+      </View>
 
       {preview ? (
         <View
-          className="flex-row items-center justify-between gap-4 rounded-xl bg-accenttint px-4 py-4 dark:bg-accenttint-dark"
+          className="flex-row items-center justify-between gap-3 rounded-xl bg-accenttint px-3 py-3 dark:bg-accenttint-dark"
           style={{ borderCurve: "continuous" }}
         >
           <View className="min-w-0 flex-1 gap-1">

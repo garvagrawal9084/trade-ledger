@@ -1,6 +1,8 @@
 import { router, Stack, usePreventRemove } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
+import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
 import { BottomActionBar } from "@/components/ui/bottom-action-bar";
@@ -24,8 +26,10 @@ import {
   createSupplierDraft,
   emptyPurchaseDraft,
   parsePurchaseDiscount,
+  previewPurchaseLine,
   previewSupplierSubTotal,
   purchaseTotals,
+  resolvePurchaseLineQuantity,
   supplierPurchaseTotals,
   validatePurchaseDraft,
   type PreviousCreditContext,
@@ -43,7 +47,7 @@ import {
   type PurchaseDetail,
 } from "./purchase-api";
 
-type Stage = "form" | "supplier" | "products" | "review" | "saved";
+type Stage = "form" | "supplier" | "products" | "items" | "line" | "review" | "saved";
 type CreditState = { version: string; balance: number | null; error: string | null };
 const addIcon = { ios: "plus", android: "add", web: "add" } as const;
 const removeIcon = { ios: "trash", android: "delete_outline", web: "delete_outline" } as const;
@@ -74,6 +78,7 @@ type Props =
 export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Props = {}) {
   const isEdit = mode === "edit" && !!initialPurchase;
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
   const colors = usePalette();
   const [initialDate] = useState(() => (isEdit ? initialPurchase.businessDate : currentBusinessDate()));
   const [initialSnapshot] = useState<PurchaseDraft>(() =>
@@ -87,6 +92,7 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
   const [activeSupplierId, setActiveSupplierId] = useState<string | null>(() =>
     isEdit ? (initialPurchase.suppliers.find(s => s.supplierId)?.supplierId ?? null) : null,
   );
+  const [activeProductId, setActiveProductId] = useState<string | null>(null);
   const previousCredits = useMemo<Record<string, PreviousCreditContext>>(() => {
     if (!isEdit) return {};
     const map: Record<string, PreviousCreditContext> = {};
@@ -193,6 +199,9 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
   const activeCredit = activeSupplierId && creditState[activeSupplierId]?.version === creditVersion ? creditState[activeSupplierId] : null;
   const activePrevious = activeSupplierId ? previousCredits[activeSupplierId] : undefined;
   const activeValidation = activeSupplierId ? validation.suppliers[activeSupplierId] : undefined;
+  const activeLineIndex = activeGroup?.lines.findIndex(line => line.productId === activeProductId) ?? -1;
+  const activeLine = activeGroup?.lines[activeLineIndex];
+  const incompleteProducts = activeGroup?.lines.filter(line => Object.keys(activeValidation?.lines[line.productId] ?? {}).length > 0).length ?? 0;
   const activeTotals = activeSupplierId ? groupTotals[activeSupplierId] : undefined;
   const activeSubTotal = activeGroup ? previewSupplierSubTotal(activeGroup) : null;
   const activeError = activeSupplierId ? groupErrors[activeSupplierId] : undefined;
@@ -204,7 +213,7 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
   const disablePrevention = usePreventRemove(stage !== "saved" && (dirty || stage !== "form"), ({ repeat }) => {
     if (lock.current) return;
     if (stage !== "form") {
-      setStage("form");
+      setStage(stage === "line" || (stage === "products" && activeGroup?.lines.length) ? "items" : "form");
       return;
     }
     confirmChange(
@@ -253,6 +262,7 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
       if (price.supplierId !== activeSupplierId) throw new Error("Supplier changed.");
       const line = createPurchaseLine(price);
       updateSupplier(price.supplierId, group => group.lines.some(item => item.productId === line.productId) ? group : { ...group, lines: [...group.lines, line] });
+      setActiveProductId(previous => previous ?? line.productId);
       setProductSelectionError(null);
     } catch {
       setProductSelectionError("Unable to load this product's supplier pricing. Refresh the list and try again.");
@@ -260,8 +270,20 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
   }
 
   function chooseProducts() {
+    setActiveProductId(null);
     setProductSelectionError(null);
     setStage("products");
+  }
+
+  function openProduct(productId: string) {
+    Keyboard.dismiss();
+    setActiveProductId(productId);
+    setStage("line");
+  }
+
+  function closeProductEditor() {
+    Keyboard.dismiss();
+    setStage("items");
   }
 
   function checkInvoice() {
@@ -269,7 +291,11 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
     if (reasonError) return false;
     if (totals) return true;
     const incomplete = draft.suppliers.find(group => !groupTotals[group.supplier.id]);
-    if (incomplete) setActiveSupplierId(incomplete.supplier.id);
+    if (incomplete) {
+      setActiveSupplierId(incomplete.supplier.id);
+      const line = incomplete.lines.find(item => Object.keys(validation.suppliers[incomplete.supplier.id].lines[item.productId]).length > 0);
+      if (line) openProduct(line.productId);
+    }
     return false;
   }
 
@@ -338,10 +364,166 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
           selectionError={productSelectionError}
           multiple
           onSelect={addProduct}
-          onClose={() => setStage("form")}
+          onClose={() => setStage(activeProductId ? "line" : activeGroup.lines.length ? "items" : "form")}
           onCreate={() => router.push({ pathname: "/purchases/supplier-pricing/[id]", params: { id: activeGroup.supplier.id } })}
         />
       </>
+    );
+  }
+
+  if (stage === "line" && activeGroup && activeLine) {
+    const previousLine = activeGroup.lines[activeLineIndex - 1];
+    const nextLine = activeGroup.lines[activeLineIndex + 1];
+    return (
+      <KeyboardAvoidingView
+        className="flex-1 bg-canvas dark:bg-canvas-dark"
+        behavior={process.env.EXPO_OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={headerHeight}
+      >
+        <Stack.Screen options={{ title: `Product ${activeLineIndex + 1} of ${activeGroup.lines.length}` }} />
+        <ScrollView
+          key={activeLine.productId}
+          className="flex-1"
+          contentContainerClassName="w-full max-w-2xl self-center gap-3 px-4 pb-4 pt-3 sm:px-6"
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+        >
+          <PurchaseLineEditor
+            line={activeLine}
+            errors={showErrors ? activeValidation?.lines[activeLine.productId] : undefined}
+            onChange={changes =>
+              updateSupplier(activeGroup.supplier.id, group => ({
+                ...group,
+                lines: group.lines.map(item =>
+                  item.productId === activeLine.productId ? { ...item, ...changes } : item,
+                ),
+              }))
+            }
+            onRemove={() => {
+              updateSupplier(activeGroup.supplier.id, group => ({
+                ...group,
+                lines: group.lines.filter(item => item.productId !== activeLine.productId),
+              }));
+              closeProductEditor();
+            }}
+          />
+        </ScrollView>
+        <BottomActionBar>
+          <View className="flex-row gap-2">
+            <ActionButton
+              label="Previous"
+              compact
+              secondary
+              disabled={!previousLine}
+              onPress={() => { if (previousLine) openProduct(previousLine.productId); }}
+              testID="previous-purchase-product"
+            />
+            {nextLine ? (
+              <>
+                <ActionButton label="Done" compact secondary onPress={closeProductEditor} testID="close-purchase-product" />
+                <ActionButton
+                  label="Next product"
+                  compact
+                  style={{ flex: 1 }}
+                  onPress={() => openProduct(nextLine.productId)}
+                  testID="next-purchase-product"
+                />
+              </>
+            ) : (
+              <ActionButton label="Done" compact style={{ flex: 1 }} onPress={closeProductEditor} testID="close-purchase-product" />
+            )}
+          </View>
+        </BottomActionBar>
+      </KeyboardAvoidingView>
+    );
+  }
+
+  if (stage === "items" && activeGroup) {
+    return (
+      <View className="flex-1 bg-canvas dark:bg-canvas-dark">
+        <Stack.Screen options={{ title: `${activeGroup.supplier.name} · Products` }} />
+        <View className="w-full max-w-2xl flex-row items-center justify-between gap-3 self-center px-4 py-3 sm:px-6">
+          <View className="min-w-0 flex-1 gap-1">
+            <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+              {activeGroup.lines.length} {activeGroup.lines.length === 1 ? "product" : "products"}
+            </Text>
+            {incompleteProducts > 0 ? (
+              <Text className="text-meta font-medium text-warning dark:text-warning-dark">
+                {incompleteProducts} need details
+              </Text>
+            ) : activeGroup.lines.length > 0 ? (
+              <Text className="text-meta text-muted dark:text-muted-dark">All product details complete</Text>
+            ) : null}
+          </View>
+          {activeSubTotal ? (
+            <View className="items-end gap-1">
+              <Text className="text-meta text-muted dark:text-muted-dark">Product subtotal</Text>
+              <Text className="text-body font-bold text-accent dark:text-accent-dark" style={tabularNums}>
+                {formatMoney(activeSubTotal.lineNet)}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        <FlatList
+          className="flex-1"
+          contentContainerClassName="w-full max-w-2xl self-center px-4 pb-4 sm:px-6"
+          contentInsetAdjustmentBehavior="automatic"
+          data={activeGroup.lines}
+          keyExtractor={line => line.productId}
+          ItemSeparatorComponent={() => <View className="h-px bg-line dark:bg-line-dark" />}
+          renderItem={({ item, index }) => {
+            const errors = activeValidation?.lines[item.productId] ?? {};
+            const incomplete = Object.keys(errors).length > 0;
+            const preview = previewPurchaseLine(item);
+            const resolved = resolvePurchaseLineQuantity(item);
+            const quantity = resolved.quantity
+              ? formatCrateBreakdown({
+                  quantity: resolved.quantity,
+                  piecesPerCrate: item.piecesPerCrate,
+                  crateCount: resolved.crateCount,
+                  loosePieces: resolved.loosePieces,
+                  unit: item.unit,
+                })
+              : "Enter quantity";
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${item.productName}${incomplete ? ", needs details" : ""}`}
+                onPress={() => openProduct(item.productId)}
+                testID={`edit-product-${item.productId}`}
+                className={`min-h-16 flex-row items-center gap-3 border-x border-line bg-panel px-3 py-3 active:opacity-70 dark:border-line-dark dark:bg-panel-dark ${index === 0 ? "rounded-t-2xl border-t" : ""} ${index === activeGroup.lines.length - 1 ? "rounded-b-2xl border-b" : ""}`}
+              >
+                <View className="min-w-0 flex-1 gap-1">
+                  <Text className="text-body font-semibold text-ink dark:text-ink-dark">{item.productName}</Text>
+                  <Text className="text-meta text-muted dark:text-muted-dark" style={tabularNums}>
+                    {resolved.quantity ? `${quantity} · ₹${item.unitPrice}` : quantity}
+                  </Text>
+                  {incomplete ? (
+                    <Text className="text-meta font-medium text-warning dark:text-warning-dark">Needs details</Text>
+                  ) : null}
+                </View>
+                {preview ? (
+                  <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                    {formatMoney(preview.totalAmountMinor)}
+                  </Text>
+                ) : null}
+                <SymbolView name={{ ios: "chevron.right", android: "chevron_right", web: "chevron_right" }} size={16} tintColor={colors.muted} />
+              </Pressable>
+            );
+          }}
+          ListEmptyComponent={
+            <View className="rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark">
+              <Text className="text-body text-muted dark:text-muted-dark">Add products from this supplier to start entering quantities.</Text>
+            </View>
+          }
+        />
+        <BottomActionBar>
+          <View className="flex-row gap-3">
+            <ActionButton label="Back to invoice" compact secondary onPress={() => setStage("form")} testID="close-purchase-products" style={{ flex: 1 }} />
+            <ActionButton label="Add products" compact icon={addIcon} onPress={chooseProducts} testID="choose-products" style={{ flex: 1 }} />
+          </View>
+        </BottomActionBar>
+      </View>
     );
   }
 
@@ -690,52 +872,54 @@ export function PurchaseInvoiceScreen({ mode = "create", initialPurchase }: Prop
                   className="text-meta font-semibold uppercase tracking-widest text-muted dark:text-muted-dark"
                   accessibilityRole="header"
                 >
-                  Products ({activeGroup.lines.length})
+                  Products
                 </Text>
-                <ActionButton
-                  label="Add products"
-                  compact
-                  subtle
-                  onPress={chooseProducts}
-                  icon={addIcon}
-                  testID="choose-products"
-                />
               </View>
               {showErrors && activeValidation?.products ? (
                 <Text accessibilityRole="alert" className="px-1 text-meta font-medium text-danger dark:text-danger-dark">
                   {activeValidation.products}
                 </Text>
               ) : null}
-              {activeGroup.lines.map(line => (
-                <PurchaseLineEditor
-                  key={`${activeGroup.supplier.id}-${line.productId}`}
-                  line={line}
-                  errors={showErrors ? activeValidation?.lines[line.productId] : undefined}
-                  onChange={changes =>
-                    updateSupplier(activeGroup.supplier.id, group => ({
-                      ...group,
-                      lines: group.lines.map(item =>
-                        item.productId === line.productId ? { ...item, ...changes } : item,
-                      ),
-                    }))
-                  }
-                  onRemove={() =>
-                    updateSupplier(activeGroup.supplier.id, group => ({
-                      ...group,
-                      lines: group.lines.filter(item => item.productId !== line.productId),
-                    }))
-                  }
-                />
-              ))}
-              {activeGroup.lines.length > 0 ? (
-                <ActionButton
-                  label="Add another product"
-                  secondary
-                  onPress={chooseProducts}
-                  icon={addIcon}
-                  testID="add-another-product"
-                />
-              ) : null}
+              <View
+                className="gap-3 rounded-2xl border border-line bg-panel p-4 dark:border-line-dark dark:bg-panel-dark"
+                style={{ borderCurve: "continuous", boxShadow: colors.shadows.card }}
+              >
+                {activeGroup.lines.length > 0 ? (
+                  <>
+                    <View className="flex-row items-center justify-between gap-3">
+                      <View className="min-w-0 flex-1 gap-1">
+                        <Text className="text-body font-semibold text-ink dark:text-ink-dark">
+                          {activeGroup.lines.length} {activeGroup.lines.length === 1 ? "product added" : "products added"}
+                        </Text>
+                        <Text className={`text-meta ${incompleteProducts ? "font-medium text-warning dark:text-warning-dark" : "text-muted dark:text-muted-dark"}`}>
+                          {incompleteProducts ? `${incompleteProducts} need details` : "All product details complete"}
+                        </Text>
+                      </View>
+                      {activeSubTotal ? (
+                        <View className="items-end gap-1">
+                          <Text className="text-meta text-muted dark:text-muted-dark">Product subtotal</Text>
+                          <Text className="text-body font-bold text-ink dark:text-ink-dark" style={tabularNums}>
+                            {formatMoney(activeSubTotal.lineNet)}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <View className="flex-row gap-3">
+                      <ActionButton
+                        label="View / edit products"
+                        compact
+                        subtle
+                        style={{ flex: 1 }}
+                        onPress={() => setStage("items")}
+                        testID="manage-purchase-products"
+                      />
+                      <ActionButton label="Add products" compact secondary icon={addIcon} onPress={chooseProducts} testID="choose-products" />
+                    </View>
+                  </>
+                ) : (
+                  <ActionButton label="Add products" icon={addIcon} onPress={chooseProducts} testID="choose-products" />
+                )}
+              </View>
             </View>
 
             <FormSection title="Trade discounts & round off">
