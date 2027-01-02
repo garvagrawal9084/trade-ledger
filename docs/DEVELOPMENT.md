@@ -11,7 +11,7 @@ Configuration lives in the project root:
 - `metro.config.js` connects NativeWind to the Expo bundler and the shared `src/global.css` stylesheet.
 - `nativewind-env.d.ts` references Expo's CSS declarations and NativeWind's `className` types so typechecking works before the development server generates its own declarations.
 
-TypeScript excludes the archived `example/` starter directory, which has been retained for reference and is outside the active app.
+The archived starter application, its demo images, and its reset script have been removed. The project uses the active application under `src/`. Unused device, image, and web browser libraries from the starter template have also been removed from the dependency manifest and lockfile.
 
 The root Expo Router layout imports `src/global.css` once. The index screen uses NativeWind utilities for its existing centered layout and text, providing a simple visual check of the integration.
 

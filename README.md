@@ -10,14 +10,14 @@ TradeLedger is a mobile-first business management application designed to stream
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![MongoDB Atlas](https://img.shields.io/badge/MongoDB_Atlas-00684A?style=flat-square&logo=mongodb&logoColor=white)
 
-> **Project status:** Active development. The mobile app foundation, 13-collection MongoDB schema, master data (including crate packaging, supplier pricing, and area pricing), multi-supplier purchase invoices with damage credits, supplier payments and receipts, purchase invoice preview/printing/PDF export, Phase 1 delivery-driver dispatches and settlements, five-tab navigation, live daily dashboard, receipt and driver statement PDFs, three daily reports with A4 PDF export, and date-range historical analytics are implemented locally. Phase 2 damaged returns, authentication, and native device runtime verification remain planned.
+> **Project status:** Active development. Product and supplier management, multi-supplier purchase invoices, trade discounts, supplier payments, driver dispatches, good and damaged returns, supplier damage handovers, printable invoices and receipts, and historical business analytics are implemented in the codebase. Authentication, production hardening, and end-to-end native device verification remain on the roadmap.
 
 ## Overview
 
 TradeLedger is built around three daily operations:
 
 1. **Purchases:** Record products received from suppliers, including quantities, prices, company discounts (LESS), damaged products, and invoice totals.
-2. **Sales:** Assign different products to delivery drivers each day, record products returned, and calculate actual sales.
+2. **Sales:** Assign different products to delivery drivers each day, record good and damaged returns, calculate actual sales, and track damaged stock handed back to suppliers.
 3. **Daily reporting:** Review purchases, sales, payments, and driver performance with date-wise summaries, historical analytics, and printable documents.
 
 Products and drivers are created once and reused across daily transactions. Historical records retain the original transaction prices and discounts, even when master catalog prices change.
@@ -36,11 +36,13 @@ Products and drivers are created once and reused across daily transactions. Hist
 
 ### Purchase Management (Implemented)
 
-- Record daily multi-supplier purchase invoices.
+- Create, edit, and cancel daily single- or multi-supplier purchase invoices with transaction history.
 - Track quantities (including crates and loose pieces), product prices, company discounts (LESS), damaged units, and manually entered damage credits carried forward.
+- Apply supplier-level trade discounts (TD1 and TD2) and signed round-off adjustments, with an optional nearest-rupee rounding suggestion.
+- Select products from supplier pricing, review invoice totals before saving, and confirm saved records after uncertain network responses.
 - Calculate line totals, invoice totals, and atomic supplier credit application server-side.
 - Create and retrieve date-wise purchase records with derived paid and outstanding balances.
-- Preview, print, and export purchase invoices as PDF (`58 mm`, `80 mm`, `A5`, and `A4`).
+- Preview, print, and export purchase and damage invoices as PDF (`58 mm`, `80 mm`, `A5`, and `A4`), individually or together when damaged quantities are present.
 
 ### Payment Management (Implemented)
 
@@ -51,15 +53,21 @@ Products and drivers are created once and reused across daily transactions. Hist
 - Cancel mistaken receipts with an audited reason (`auditLogs`) instead of deleting financial records.
 - Preview, print, and share A4 payment receipts, including invoice allocations and cancellation status.
 
-### Delivery Driver & Sales Management (Phase 1 Implemented)
+### Delivery Driver & Sales Management (Implemented)
 
 - Add and manage delivery drivers and delivery areas.
 - Assign different products and quantities to each driver daily, prefilled from area-specific or default selling prices.
-- Record product dispatches (`DSP-000001`), explicit returns (including zero), and finalized sales.
-- Calculate gross dispatch value, return value, and net sales.
+- Record product dispatches (`DSP-000001`), including crate and loose-piece quantities, explicit good and damaged returns (including zero), and finalized sales.
+- Calculate gross dispatch value, good-return value, damaged-return value, and net sales.
 - Edit open or finalized invoices with optimistic concurrency and audited history, and cancel with a required reason.
 - Preview, print, and share A4 driver dispatches and finalized sales statements.
-- Phase 2 damaged bread returns from retailers and supplier handover credits are planned.
+
+### Damaged Returns & Supplier Credits (Implemented)
+
+- Track damaged quantities from finalized driver sales and the quantities still pending supplier handover.
+- Record partial or full supplier handovers (`HND-000001`) with agreed credit amounts and historical dispatch references.
+- Apply earned supplier credits to future purchase invoices through the supplier credit balance.
+- Prevent duplicate handovers of the same damaged quantities and audit cancellations. Cancellation is restricted when the credit has been consumed and the balance is insufficient to reverse it.
 
 ### Dashboard & Analytics (Implemented)
 
@@ -67,11 +75,12 @@ Products and drivers are created once and reused across daily transactions. Hist
 - Live daily purchase, payment (by payment date), confirmed sales, and pending dispatch summaries.
 - Driver-wise sales summary grouped by driver ID and non-profit sales-minus-purchases comparison.
 - Separate pending dispatches from confirmed sales.
-- Date-range reports with daily purchase, sales and payment trends, driver/product breakdowns, return rates, damage credits and outstanding balances.
+- Date-range reports with daily purchase, sales and payment trends, driver/product breakdowns, good and damaged returns, trade discounts, round-off, damage credits and outstanding balances.
 
 ### Printing & Export
 
 - Purchase invoices with preview, native printing, PDF sharing, paper presets (`58 mm`, `80 mm`, `A5`, `A4`), and locally saved business header settings (implemented).
+- Separate supplier damage invoices showing damaged products and quantity totals, with an option to print or share both documents together.
 - Payment receipts (A4 portrait preview, print and PDF).
 - Individual driver dispatches and finalized sales statements (A4 landscape preview, print and PDF).
 - Daily purchase reports (A4 landscape print/PDF).
@@ -95,6 +104,7 @@ Products and drivers are created once and reused across daily transactions. Hist
 | Analytics | Server-side exact decimal aggregation (`/reports/*`, `/analytics`) |
 | Printing | Expo Print |
 | PDF sharing | Expo Sharing |
+| Automated checks | Node.js test runner, ESLint, TypeScript, GitHub Actions |
 
 ## System Architecture
 
@@ -130,8 +140,9 @@ MongoDB Atlas is used to store reusable master data and independent transactiona
 | `drivers` | Delivery driver information |
 | `purchases` | Date-wise multi-supplier purchase invoices and product line snapshots |
 | `payments` | Individual payment receipts and invoice allocations |
-| `driverSales` | Driver-wise dispatches, returns, and finalized sales |
-| `counters` | Document number sequences (`PUR-`, `PAY-`, `DSP-`) |
+| `driverSales` | Driver-wise dispatches, good and damaged returns, and finalized sales |
+| `damageHandovers` | Damaged stock handed over to suppliers, source dispatch references, and earned credits |
+| `counters` | Document number sequences (`PUR-`, `PAY-`, `DSP-`, `HND-`) |
 | `auditLogs` | Financial record corrections, cancellations, and audit history |
 
 ```mermaid
@@ -142,6 +153,10 @@ flowchart TD
     S --> PY[Payments]
     PU --> PY
     DR[Delivery Drivers] --> DS
+    DS --> DH[Damage Handovers]
+    S --> DH
+    DH --> SC[Supplier Credits]
+    SC --> PU
     PU --> R[Reports and Analytics]
     PY --> R
     DS --> R
@@ -163,23 +178,24 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    A[Select products] --> B[Enter quantity and price]
+    A[Select supplier and products] --> B[Enter quantity and price]
     B --> C[Apply LESS and damage policy]
-    C --> D[Review totals]
+    C --> G[Apply trade discounts and round-off]
+    G --> D[Review totals]
     D --> E[Save invoice]
     E --> F[Print or share]
 ```
 
-Each new purchase is saved independently under its business date. Existing products are reused rather than recreated every day.
+Each new purchase is saved independently under its business date. Existing supplier pricing and product records are reused across invoices.
 
-The company discount and damage deduction follow the agreed supplier billing policy; damaged quantities do not automatically reduce the amount payable.
+The payable amount follows the agreed supplier billing policy, including configured discounts, earned credits and round-off. Damaged quantities can also be printed as a separate damage invoice.
 
 ### Driver Sales
 
 ```mermaid
 flowchart LR
     A[Select driver] --> B[Dispatch products]
-    B --> C[Record returns]
+    B --> C[Record good and damaged returns]
     C --> D[Calculate net sales]
     D --> E[Finalize settlement]
     E --> F[Generate report]
@@ -188,27 +204,41 @@ flowchart LR
 Once returns are confirmed:
 
 ```text
-Sold Quantity = Dispatched Quantity - Returned Quantity
+Sold Quantity = Dispatched Quantity - Good Returns - Damaged Returns
 
 Gross Dispatch Value = Dispatched Quantity × Sale Unit Price
 
-Return Value = Returned Quantity × Sale Unit Price
+Good Return Value = Good Returns × Sale Unit Price
 
-Net Sales = Gross Dispatch Value - Return Value
+Damage Return Value = Damaged Returns × Sale Unit Price
+
+Net Sales = Gross Dispatch Value - Good Return Value - Damage Return Value
 ```
 
-For example, if a driver receives 50 units at ₹20 per unit and returns 8 units:
+The following example shows a driver receiving 50 units at ₹20 per unit and returning 6 good units and 2 damaged units.
 
 | Metric | Amount |
 | --- | ---: |
 | Dispatched quantity | 50 |
-| Returned quantity | 8 |
+| Good returns | 6 |
+| Damaged returns | 2 |
 | Sold quantity | 42 |
 | Gross dispatch value | ₹1,000 |
-| Return value | ₹160 |
+| Good return value | ₹120 |
+| Damage return value | ₹40 |
 | Net sales | ₹840 |
 
 Pending dispatches are not counted as confirmed sales until their returns are reconciled. Net sales represent sales value, not necessarily cash collected or profit.
+
+### Supplier Damage Handovers
+
+```mermaid
+flowchart LR
+    A[Finalized damaged returns] --> B[Select pending damaged stock]
+    B --> C[Record quantities and agreed supplier credit]
+    C --> D[Save handover]
+    D --> E[Apply available credit to purchases]
+```
 
 ## Project Structure
 
@@ -218,7 +248,8 @@ TradeLedger/
 │   ├── app/                  # Expo Router routes only
 │   │   ├── (tabs)/           # Home, Purchases, Sales, Analytics, Settings
 │   │   ├── purchases/        # Products, suppliers, pricing, invoices, payments, print
-│   │   ├── sales/            # Areas, area pricing, drivers, dispatches
+│   │   ├── sales/            # Areas, area pricing, drivers, dispatches, damage handovers
+│   │   ├── reports/          # Daily purchase, sales, and combined reports
 │   │   └── settings/         # Business header and print defaults
 │   ├── components/ui/        # Shared UI primitives
 │   ├── features/             # Domain APIs, forms, and screens
@@ -230,6 +261,7 @@ TradeLedger/
 │   │   ├── printing/
 │   │   ├── products/
 │   │   ├── purchases/
+│   │   ├── reports/
 │   │   ├── sales/
 │   │   └── suppliers/
 │   ├── services/             # HTTP client and storage adapters
@@ -247,6 +279,7 @@ TradeLedger/
 │   │   ├── utils/
 │   │   └── validators/
 │   └── tests/
+├── .github/workflows/        # Automated frontend, backend, and integration checks
 ├── docs/                     # Schema, API contract, changelog, dev notes, design refs
 ├── learning/                 # Concept and architecture guides
 ├── tests/                    # Frontend automated tests
@@ -260,7 +293,7 @@ The mobile foundation can connect to the hosted Vercel backend or run against a 
 
 ### Development prerequisites
 
-- Node.js and npm
+- Node.js 24 and npm
 - Expo-compatible development environment
 - MongoDB Atlas account and database cluster
 - Android emulator, iOS simulator, or compatible physical device
@@ -275,6 +308,7 @@ MONGODB_URI=
 MONGODB_DB_NAME=billing_dev
 HOST=127.0.0.1
 PORT=3000
+CORS_ORIGINS=http://localhost:8081,http://127.0.0.1:8081
 ```
 
 ```dotenv
@@ -282,13 +316,26 @@ PORT=3000
 EXPO_PUBLIC_API_URL=
 ```
 
-Copy `.env.example` to the root `.env.local` and set `EXPO_PUBLIC_API_URL` to the deployed HTTPS backend address. Start Expo with `npx @expo/agent-cli start` and connect your phone using Expo Go. The local backend is unnecessary when the hosted API is configured. Keep database credentials exclusively in the backend environment and out of Git.
+From the repository root, install frontend dependencies and create the local environment file.
+
+```bash
+npm ci
+cp .env.example .env.local
+```
+
+For the hosted backend, set `EXPO_PUBLIC_API_URL` in `.env.local` to the deployed HTTPS API address. Start Expo with `npx @expo/agent-cli start` and connect your phone using Expo Go. Keep database credentials exclusively in the backend environment and out of Git.
 
 ### Run the backend
 
 ```bash
 cd backend
 npm ci
+cp .env.example .env
+```
+
+Set `MONGODB_URI` in `backend/.env` and choose a development database name, then initialize and start the backend.
+
+```bash
 npm run db:check
 npm run db:init
 npm start
@@ -298,21 +345,44 @@ See the [database schema](docs/DATABASE_SCHEMA.md) and [master-data API contract
 
 To use the local backend on a physical phone connected to the same trusted network, leave `EXPO_PUBLIC_API_URL` empty, run `npm run dev:lan` in `backend/`, then `npx @expo/agent-cli start` from the project root. The frontend uses the development machine's network address automatically.
 
+### Automated checks
+
+Run the frontend checks from the repository root.
+
+```bash
+npm run test:frontend
+npx @expo/agent-cli typecheck
+npx @expo/agent-cli lint
+```
+
+Run the backend checks from the `backend/` directory.
+
+```bash
+npm test
+npm run typecheck
+npm run test:integration
+```
+
+Integration tests require a configured MongoDB replica set, such as MongoDB Atlas, and use isolated temporary databases. GitHub Actions runs frontend and backend checks on pushes and pull requests, including integration tests against a temporary MongoDB replica set.
+
 ## Development Roadmap
 
 - [x] Initialize mobile and backend projects
-- [x] Configure MongoDB Atlas and Mongoose (13 validated collections)
+- [x] Configure MongoDB Atlas and Mongoose (14 defined collections)
 - [x] Implement product, supplier, supplier pricing, driver, area, and area pricing APIs and mobile screens (including crate packaging for products and purchases)
 - [x] Implement daily multi-supplier purchase invoices, LESS calculations, damage credits, and history
+- [x] Add purchase invoice editing and cancellation, trade discounts, round-off, and save confirmation
 - [x] Implement supplier payment records, partial/multi-invoice allocations, and audited receipt cancellations
 - [x] Implement purchase invoice preview, PDF printing, and sharing (`58 mm`, `80 mm`, `A5`, `A4`) with local business header settings
-- [x] Implement daily product dispatch, return settlement, invoice editing, and audited cancellation (Phase 1)
+- [x] Add separate purchase damage invoices with quantity totals
+- [x] Implement daily product dispatch, return settlement, invoice editing, and audited cancellation
 - [x] Build five-tab navigation, live daily dashboard, and combined daily report (`GET /reports/daily` implemented locally with a client-side `404` fallback)
-- [ ] Deploy `/reports/*` and `/analytics` to Vercel (and run live `db:init` / backend redeploy for crate and area schema changes if pending)
-- [ ] Implement Phase 2 damaged bread returns and supplier handover credits
+- [ ] Verify the hosted backend uses the current schema and supports the latest purchase, sales, damage handover, and reporting APIs
+- [x] Implement damaged returns and supplier handover credits
 - [x] Add PDF printing and sharing for purchase-only, sales-only and combined daily reports
 - [x] Add PDF printing and sharing for payment receipts and driver sales statements
 - [x] Build date-range reports, product-wise analytics, and historical trends
+- [x] Add GitHub Actions for frontend, backend, and database integration checks
 - [ ] Add authentication, authorization, and production security hardening
 - [ ] Complete native iOS/Android runtime verification and end-to-end financial workflow testing
 

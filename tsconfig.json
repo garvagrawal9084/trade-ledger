@@ -26,7 +26,6 @@
     "jest.config.js",
     "android",
     "ios",
-    "example",
     "backend"
   ]
 }

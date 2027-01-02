@@ -33,6 +33,7 @@
 
 ### Changed
 
+- Removed the archived starter application, obsolete reset command, and unused frontend dependencies.
 - Moved non-route markdown files (`SKILL.md`, `agent.md`, `design.md`) out of `src/app/` into `docs/`, updated their references in `docs/DEVELOPMENT.md` and `docs/CHANGELOG.md`, and refreshed stale status/roadmap documentation in `README.md` and `docs/DATABASE_SCHEMA.md`.
 
 - Added purchase-only, sales-only and combined daily reports with canonical invoice/dispatch/receipt detail, supplier and product summaries, and A4 print/PDF sharing; added inclusive historical analytics with a daily chart, filterable tables, unit-safe return rates, pending dispatches and current outstanding balances.
