@@ -1,11 +1,14 @@
 import Constants from "expo-constants";
+import { cacheStorage } from "./cache-storage";
 import { resolveApiUrl } from "./api-url";
-import { ApiError, discardScreenRead, invalidateScreenReads, requestJson, type RequestOptions } from "./api-request";
+import { ApiError, configureScreenReadStorage, invalidateScreenReads, requestJson, type RequestOptions } from "./api-request";
 import { saveConfirmationTimeoutMs, saveWithConfirmation, transactionSaveTimeoutMs } from "./save-confirmation";
 
 export { ApiError, invalidateScreenReads } from "./api-request";
 
-function getApiUrl() {
+configureScreenReadStorage(cacheStorage);
+
+export function getApiUrl() {
   const isWeb = process.env.EXPO_OS === "web";
   const developmentHost = isWeb
     ? typeof window !== "undefined" ? window.location.hostname : "localhost"
@@ -34,13 +37,11 @@ export async function apiRequest<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const method = options.method ?? "GET";
-  let url: string | undefined;
   try {
-    url = `${getApiUrl()}${path}`;
-    return decode(await requestJson(url, options));
+    const url = `${getApiUrl()}${path}`;
+    return await requestJson(url, options, decode);
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    if (url && options.screenCache) discardScreenRead(url);
     const failure = error instanceof ApiError ? error : new ApiError(
       "The backend returned an unexpected response.",
       "INVALID_RESPONSE",
@@ -58,8 +59,8 @@ export async function apiRequest<T>(
 }
 
 // Read-only screens can reuse recent responses while writes and explicit refreshes invalidate them.
-export function apiScreenRead<T>(path: string, decode: (response: unknown) => T, signal?: AbortSignal) {
-  return apiRequest(path, decode, { signal, screenCache: true });
+export function apiScreenRead<T>(path: string, decode: (response: unknown) => T, signal?: AbortSignal, freshForMs = 30_000) {
+  return apiRequest(path, decode, { signal, screenCache: true, screenCacheTtlMs: freshForMs });
 }
 
 export function apiSave<T>(path: string, decode: (response: unknown) => T, options: {

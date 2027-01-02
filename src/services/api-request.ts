@@ -1,3 +1,6 @@
+import { createScreenReadCache, maxScreenFreshForMs } from "./screen-read-cache.ts";
+import type { CacheStorage } from "../features/master-data/list-cache";
+
 export class ApiError extends Error {
   readonly code: string;
   readonly status?: number;
@@ -26,6 +29,7 @@ export type RequestOptions = {
   signal?: AbortSignal;
   timeoutMs?: number;
   screenCache?: boolean;
+  screenCacheTtlMs?: number;
 };
 
 const readTimeoutsMs = [4500, 6000, 8000];
@@ -166,9 +170,12 @@ type PendingRead = {
 };
 
 const pendingReads = new Map<string, PendingRead>();
-const screenReads = new Map<string, { value: unknown; fetchedAt: number }>();
+let screenReads = createScreenReadCache();
 const screenFreshForMs = 20_000;
-const maximumScreenReads = 48;
+
+export function configureScreenReadStorage(storage: CacheStorage) {
+  screenReads = createScreenReadCache(storage);
+}
 let readRevision = 0;
 let activeWrites = 0;
 
@@ -179,29 +186,7 @@ export function invalidateScreenReads() {
 }
 
 export function discardScreenRead(url: string) {
-  screenReads.delete(url);
-}
-
-function freshScreenRead(url: string) {
-  const cached = screenReads.get(url);
-  if (!cached) return undefined;
-  const age = Date.now() - cached.fetchedAt;
-  if (age < 0 || age >= screenFreshForMs) {
-    screenReads.delete(url);
-    return undefined;
-  }
-  screenReads.delete(url);
-  screenReads.set(url, cached);
-  return cached;
-}
-
-function rememberScreenRead(url: string, value: unknown) {
-  screenReads.delete(url);
-  screenReads.set(url, { value, fetchedAt: Date.now() });
-  if (screenReads.size > maximumScreenReads) {
-    const oldest = screenReads.keys().next().value;
-    if (oldest !== undefined) screenReads.delete(oldest);
-  }
+  screenReads.discard(url);
 }
 
 function removeRead(url: string, read: PendingRead) {
@@ -251,24 +236,37 @@ function sharedRead(url: string, signal?: AbortSignal): Promise<unknown> {
   });
 }
 
-export async function requestJson(url: string, options: RequestOptions = {}): Promise<unknown> {
+export async function requestJson<T = unknown>(
+  url: string,
+  options: RequestOptions = {},
+  decode: (value: unknown) => T = value => value as T,
+): Promise<T> {
   if ((options.method ?? "GET") === "GET") {
-    if (options.timeoutMs !== undefined) return requestOnce(url, options, options.timeoutMs);
-    if (!options.screenCache) return sharedRead(url, options.signal);
+    if (options.timeoutMs !== undefined) return decode(await requestOnce(url, options, options.timeoutMs));
+    if (!options.screenCache) return decode(await sharedRead(url, options.signal));
     if (options.signal?.aborted) throw cancelledRequest();
-    const cached = activeWrites === 0 ? freshScreenRead(url) : undefined;
-    if (cached) return cached.value;
+    const ttl = Math.min(options.screenCacheTtlMs ?? screenFreshForMs, maxScreenFreshForMs);
+    const cached = activeWrites === 0 ? screenReads.get(url, ttl) : undefined;
+    if (cached) {
+      try {
+        return decode(cached.value);
+      } catch {
+        // A changed response schema or corrupt local data must not prevent a fresh read.
+        screenReads.discard(url);
+      }
+    }
     const revision = readRevision;
     const value = await sharedRead(url, options.signal);
-    if (!options.signal?.aborted && activeWrites === 0 && revision === readRevision) rememberScreenRead(url, value);
-    return value;
+    const decoded = decode(value);
+    if (!options.signal?.aborted && activeWrites === 0 && revision === readRevision) screenReads.remember(url, value);
+    return decoded;
   }
 
   // A new read after a mutation must see its own server response.
   activeWrites++;
   invalidateScreenReads();
   try {
-    return await requestOnce(url, options, options.timeoutMs ?? writeTimeoutMs);
+    return decode(await requestOnce(url, options, options.timeoutMs ?? writeTimeoutMs));
   } finally {
     activeWrites--;
     invalidateScreenReads();
