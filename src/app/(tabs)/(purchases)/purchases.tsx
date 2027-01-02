@@ -32,6 +32,14 @@ const invoiceItems: NavItem[] = [
 
 const catalogItems: NavItem[] = [
   {
+    title: "Stock inventory",
+    description: "Available bread, purchases, dispatches and good returns",
+    href: "/reports/stock",
+    icon: { ios: "shippingbox.fill", android: "inventory_2", web: "inventory_2" },
+    tone: "emerald",
+    testID: "stock-inventory-link",
+  },
+  {
     title: "Product catalog",
     description: "Reusable products, crate sizes, prices & default LESS",
     href: "/purchases/products",

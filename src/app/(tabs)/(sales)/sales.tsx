@@ -6,6 +6,14 @@ import { GroupedNavCard, type NavItem } from "@/components/ui/grouped-nav-row";
 
 const dispatchItems: NavItem[] = [
   {
+    title: "Stock inventory",
+    description: "Check bread available for dispatch",
+    href: "/reports/stock",
+    icon: { ios: "shippingbox.fill", android: "inventory_2", web: "inventory_2" },
+    tone: "violet",
+    testID: "stock-inventory-link",
+  },
+  {
     title: "Sales report",
     description: "Daily settled sales, returns and pending dispatches",
     href: "/reports/sales",

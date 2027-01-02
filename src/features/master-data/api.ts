@@ -1,7 +1,9 @@
-import { apiRequest, apiSave, ApiError, invalidateScreenReads, readObject } from "@/services/api";
+import { apiRequest, apiSave, ApiError, getApiUrl, invalidateScreenReads, readObject } from "@/services/api";
 import { cacheStorage } from "@/services/cache-storage";
 import { confirmCreatedRecord, confirmMasterUpdate, newRecordId, recordSaveTimeoutMs, saveConfirmationTimeoutMs, saveWithConfirmation } from "@/services/save-confirmation";
-import { createMasterListCache } from "./list-cache";
+import { createCatalogCache } from "./catalog-cache";
+import { createCacheBucket } from "@/services/cache-bucket";
+import type { CacheStorage } from "./list-cache";
 
 export type MasterRecord = {
   id: string;
@@ -54,92 +56,101 @@ function readPage<T>(payload: unknown, decode: (value: unknown) => T): Page<T> {
   return { data: response.data.map(decode), pagination: { page, limit, total, totalPages } };
 }
 
-const supplierProductCaches = new Map<string, ReturnType<typeof createMasterListCache<MasterRecord>>>();
-const areaProductCaches = new Map<string, ReturnType<typeof createMasterListCache<MasterRecord>>>();
+type MasterResource = "products" | "suppliers" | "drivers" | "areas" | "supplier-products" | "area-products";
+type CatalogCache = ReturnType<typeof createCatalogCache<MasterRecord>>;
+const catalogs = new Map<MasterResource, Map<string, CatalogCache>>();
+const buckets = new Map<MasterResource, ReturnType<typeof createCacheBucket>>();
 
-function getScopedCache<RecordType extends MasterRecord>(
-  store: Map<string, ReturnType<typeof createMasterListCache<MasterRecord>>>,
+function getBucket(resource: MasterResource) {
+  let bucket = buckets.get(resource);
+  if (!bucket) {
+    bucket = createCacheBucket(cacheStorage, `catalog-v2-${resource}`);
+    buckets.set(resource, bucket);
+  }
+  return bucket;
+}
+
+function backendStorage(resource: MasterResource): CacheStorage {
+  const bucket = getBucket(resource);
+  // The backend address is part of the persisted key, preventing development
+  // and production catalogs from being mixed on the same device.
+  function backendKey(key: string) {
+    try { return JSON.stringify([getApiUrl(), key]); } catch { return null; }
+  }
+  return {
+    read(key) { const scoped = backendKey(key); return scoped ? bucket.read(scoped) : null; },
+    write(key, value) { const scoped = backendKey(key); if (scoped) bucket.write(scoped, value); },
+    remove(key) { const scoped = backendKey(key); if (scoped) bucket.remove(scoped); },
+  };
+}
+
+function getCatalog<RecordType extends MasterRecord>(
+  resource: MasterResource,
   scope: Record<string, string>,
   decode: (value: unknown) => RecordType,
-  resource: "supplier-products" | "area-products",
 ) {
   const scopeKey = JSON.stringify(Object.entries(scope).sort(([a], [b]) => a.localeCompare(b)));
-  let cache = store.get(scopeKey);
+  let resourceCatalogs = catalogs.get(resource);
+  if (!resourceCatalogs) {
+    resourceCatalogs = new Map();
+    catalogs.set(resource, resourceCatalogs);
+  }
+  let cache = resourceCatalogs.get(scopeKey);
   if (!cache) {
-    cache = createMasterListCache<RecordType>({
+    const scopedPricing = resource === "supplier-products" || resource === "area-products";
+    cache = createCatalogCache<RecordType>({
+      storage: backendStorage(resource),
+      storageKey: scopeKey,
       validate: decode,
+      fetchPage(options, signal) {
+        const query = new URLSearchParams({
+          ...scope, search: options.search, status: options.status,
+          page: String(options.page), limit: String(options.limit),
+        });
+        return apiRequest(`/${resource}?${query}`, payload => readPage(payload, decode), { signal });
+      },
       isActive: record => {
+        if (!scopedPricing) return record.active;
         const pricing = record as MasterRecord & { productActive?: boolean; supplierActive?: boolean; areaActive?: boolean };
         return record.active && pricing.productActive === true &&
           (resource === "supplier-products" ? pricing.supplierActive === true : pricing.areaActive === true);
       },
       searchName: record => {
-        if (!scope.productId) return record.name;
+        if (!scopedPricing || !scope.productId) return record.name;
         const pricing = record as MasterRecord & { supplierName?: string; areaName?: string };
         return (resource === "supplier-products" ? pricing.supplierName : pricing.areaName) ?? record.name;
       },
-    }) as unknown as ReturnType<typeof createMasterListCache<MasterRecord>>;
-    store.set(scopeKey, cache);
+    }) as unknown as CatalogCache;
+    resourceCatalogs.set(scopeKey, cache);
   }
-  return cache as unknown as ReturnType<typeof createMasterListCache<RecordType>>;
+  return cache as unknown as ReturnType<typeof createCatalogCache<RecordType>>;
 }
 
-function invalidateSupplierProductCaches() {
-  supplierProductCaches.forEach(cache => cache.invalidate());
-}
-
-function invalidateAreaProductCaches() {
-  areaProductCaches.forEach(cache => cache.invalidate());
+function invalidateCatalog(resource: MasterResource) {
+  // Clear every persisted scope, including those not yet hydrated this session.
+  getBucket(resource).clear();
+  catalogs.get(resource)?.forEach(cache => cache.invalidate());
 }
 
 export function createMasterDataApi<RecordType extends MasterRecord, Input>(
-  resource: "products" | "suppliers" | "drivers" | "areas" | "supplier-products" | "area-products",
+  resource: MasterResource,
   decode: (value: unknown) => RecordType,
   scope: Record<string, string> = {},
 ) {
   const path = `/${resource}`;
   const decodeRecord = (payload: unknown) => decode(readObject(payload).data);
-  const listCache =
-    resource === "products" || resource === "suppliers" || resource === "drivers" || resource === "areas"
-      ? createMasterListCache<RecordType>({
-        storage: cacheStorage,
-        storageKey: `master-list-v1-${resource}`,
-        validate: decode,
-      })
-      : resource === "supplier-products"
-        ? getScopedCache(supplierProductCaches, scope, decode, resource)
-        : getScopedCache(areaProductCaches, scope, decode, resource);
+  const listCache = getCatalog(resource, scope, decode);
 
   const invalidate = () => {
-    if (resource === "supplier-products") {
-      invalidateSupplierProductCaches();
-      return;
-    }
-    if (resource === "area-products") {
-      invalidateAreaProductCaches();
-      return;
-    }
-    listCache.invalidate();
-    if (resource === "products" || resource === "suppliers") {
-      invalidateSupplierProductCaches();
-    }
-    if (resource === "products" || resource === "areas") {
-      invalidateAreaProductCaches();
-    }
+    invalidateCatalog(resource);
+    if (resource === "products" || resource === "suppliers") invalidateCatalog("supplier-products");
+    if (resource === "products" || resource === "areas") invalidateCatalog("area-products");
   };
 
   return {
     listCache,
-    list(options: ListOptions, signal?: AbortSignal) {
-      const query = new URLSearchParams({
-        ...scope,
-        search: options.search,
-        status: options.status,
-        page: String(options.page),
-        limit: String(options.limit),
-      });
-      const fetchPage = () => apiRequest(`${path}?${query}`, (payload) => readPage(payload, decode), { signal });
-      return listCache.load(options, fetchPage, signal);
+    list(options: ListOptions, signal?: AbortSignal, force = false) {
+      return listCache.load(options, signal, force);
     },
     get(id: string, signal?: AbortSignal) {
       return apiRequest(`${path}/${encodeURIComponent(id)}`, decodeRecord, { signal });

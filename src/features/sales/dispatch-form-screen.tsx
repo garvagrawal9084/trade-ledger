@@ -1,5 +1,5 @@
-import { router, Stack, usePreventRemove } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { router, Stack, useFocusEffect, usePreventRemove } from "expo-router";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionButton } from "@/components/ui/action-button";
@@ -11,18 +11,21 @@ import { SummaryCard, SummaryRow } from "@/components/ui/summary-card";
 import { areasApi } from "@/features/areas/api";
 import { driversApi } from "@/features/drivers/api";
 import type { MasterRecord } from "@/features/master-data/api";
+import { catalogPollMs } from "@/features/master-data/catalog-cache";
 import { productsApi, type Product } from "@/features/products/api";
 import { currentBusinessDate, formatBusinessDate } from "@/features/purchases/business-date";
 import { BusinessDateField } from "@/features/purchases/business-date-field";
 import { CatalogPicker } from "@/features/purchases/catalog-picker";
+import { useReport } from "@/features/reports/use-report";
+import { getStock, stockKey, stockUnitLabel } from "@/features/stock/stock-api";
 import { errorMessage } from "@/services/api";
 import { useLedgerStore } from "@/stores/ledger-store";
 import { tabularNums } from "@/theme/tokens";
 import { usePalette } from "@/theme/use-palette";
 import { formatMoney, moneyInput, parseMoneyMinor } from "@/utils/money";
-import { cratePriceMinor, formatCrateBreakdown, formatDamageUnitLabel } from "@/utils/quantity";
+import { cratePriceMinor, formatCrateBreakdown, formatDamageUnitLabel, quantityAtMost } from "@/utils/quantity";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { loadActiveAreaPriceMap } from "./area-pricing-api";
+import { loadActiveAreaPriceMap, pricesForArea } from "./area-pricing-api";
 import {
   computeDispatchTotals,
   computeSettledTotals,
@@ -48,9 +51,12 @@ type Stage = "form" | "driver" | "area" | "products" | "review" | "saved";
 type AreaPriceState = {
   areaId: string;
   reload: number;
+  revision: number;
   prices: Map<string, number> | null;
   error: string | null;
 };
+const subscribeToNothing = () => () => {};
+const zeroRevision = () => 0;
 const addIcon = { ios: "plus", android: "add", web: "add" } as const;
 const removeIcon = { ios: "trash", android: "delete_outline", web: "delete_outline" } as const;
 
@@ -121,30 +127,57 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState<DriverSaleDetail | null>(null);
-  const [areaPriceReload, setAreaPriceReload] = useState(0);
+  const [areaReload, setAreaReload] = useState({ manual: 0, periodic: 0 });
+  const handledAreaReload = useRef(0);
   const [areaPriceState, setAreaPriceState] = useState<AreaPriceState | null>(null);
   const pendingAreaRefresh = useRef<{ areaId: string; overwriteAll: boolean } | null>(null);
   const lock = useRef(false);
   const [requestId] = useState(newDispatchIdempotencyKey);
 
+  const stock = useReport("dispatch-stock", getStock);
+  const stockByProduct = useMemo(() => new Map(stock.error ? [] : (stock.data ?? []).map(row => [stockKey(row.productId, row.unit, null), row])), [stock.data, stock.error]);
+
+  function stockLabel(productId: string, unit: string | null, piecesPerCrate: number | null) {
+    const row = stockByProduct.get(stockKey(productId, unit, piecesPerCrate));
+    return row ? `On hand: ${row.available} ${stockUnitLabel(row.unit)}` : undefined;
+  }
+
   const selectedAreaId = draft.area?.id ?? null;
+  const areaCatalog = useMemo(() => selectedAreaId ? pricesForArea(selectedAreaId).listCache : null, [selectedAreaId]);
+  const areaRevision = useSyncExternalStore(
+    areaCatalog?.subscribe ?? subscribeToNothing,
+    areaCatalog?.getRevision ?? zeroRevision,
+    areaCatalog?.getRevision ?? zeroRevision,
+  );
   const activeAreaPrices =
-    selectedAreaId && areaPriceState?.areaId === selectedAreaId && areaPriceState.reload === areaPriceReload
+    selectedAreaId && areaPriceState?.areaId === selectedAreaId && areaPriceState.reload === areaReload.manual && areaPriceState.revision === areaRevision
       ? areaPriceState.prices
       : null;
   const areaPriceError =
-    selectedAreaId && areaPriceState?.areaId === selectedAreaId && areaPriceState.reload === areaPriceReload
+    selectedAreaId && areaPriceState?.areaId === selectedAreaId && areaPriceState.reload === areaReload.manual && areaPriceState.revision === areaRevision
       ? areaPriceState.error
       : null;
   const areaPriceLoading = !!selectedAreaId && activeAreaPrices === null && !areaPriceError;
 
-  useEffect(() => {
-    if (!selectedAreaId) return;
+  useFocusEffect(useCallback(() => {
+    if (!areaCatalog || stage === "saved") return;
+    const timer = setInterval(() => {
+      if (!areaCatalog.get({ search: "", status: "active", page: 1, limit: 1 })?.fresh) {
+        setAreaReload(value => ({ ...value, periodic: value.periodic + 1 }));
+      }
+    }, catalogPollMs);
+    return () => clearInterval(timer);
+  }, [areaCatalog, stage]));
+
+  useFocusEffect(useCallback(() => {
+    if (!selectedAreaId || stage === "saved") return;
     const controller = new AbortController();
-    loadActiveAreaPriceMap(selectedAreaId, controller.signal)
+    const forced = handledAreaReload.current !== areaReload.manual;
+    handledAreaReload.current = areaReload.manual;
+    loadActiveAreaPriceMap(selectedAreaId, controller.signal, forced)
       .then(prices => {
         if (controller.signal.aborted) return;
-        setAreaPriceState({ areaId: selectedAreaId, reload: areaPriceReload, prices, error: null });
+        setAreaPriceState({ areaId: selectedAreaId, reload: areaReload.manual, revision: areaRevision, prices, error: null });
         const pending = pendingAreaRefresh.current;
         if (pending && pending.areaId === selectedAreaId) {
           pendingAreaRefresh.current = null;
@@ -159,13 +192,14 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
         pendingAreaRefresh.current = null;
         setAreaPriceState({
           areaId: selectedAreaId,
-          reload: areaPriceReload,
+          reload: areaReload.manual,
+          revision: areaRevision,
           prices: null,
           error: errorMessage(error),
         });
       });
     return () => controller.abort();
-  }, [selectedAreaId, areaPriceReload]);
+  }, [selectedAreaId, areaReload, areaRevision, stage]));
 
   const requireArea = !isEdit || initialSale.areaId !== null;
   const validation = validateDispatchDraft(draft, {
@@ -394,11 +428,13 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
             const areaPrice = activeAreaPrices?.get(product.id);
             const effectiveMinor = areaPrice ?? product.defaultSalePriceMinor;
             const source = areaPrice !== undefined ? "Area price" : draft.area ? (areaPriceLoading ? "Loading area price…" : "Default") : "Default";
+            const available = stockLabel(product.id, product.unit, product.piecesPerCrate);
+            const suffix = available ? ` · ${available}` : "";
             if (product.piecesPerCrate !== null) {
               const crateMinor = cratePriceMinor(effectiveMinor, product.piecesPerCrate);
-              return `${formatMoney(effectiveMinor, product.currency)} / pc · ${product.piecesPerCrate} pcs/crate${crateMinor !== null ? ` (${formatMoney(crateMinor, product.currency)}/crate)` : ""} · ${source}`;
+              return `${formatMoney(effectiveMinor, product.currency)} / pc · ${product.piecesPerCrate} pcs/crate${crateMinor !== null ? ` (${formatMoney(crateMinor, product.currency)}/crate)` : ""} · ${source}${suffix}`;
             }
-            return `${formatMoney(effectiveMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""} · ${source}`;
+            return `${formatMoney(effectiveMinor, product.currency)}${product.unit ? ` / ${product.unit}` : ""} · ${source}${suffix}`;
           }}
           multiple
           onSelect={addProduct}
@@ -718,7 +754,7 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                   label="Retry"
                   compact
                   secondary
-                  onPress={() => setAreaPriceReload(value => value + 1)}
+                  onPress={() => setAreaReload(value => ({ ...value, manual: value.manual + 1 }))}
                 />
               </View>
             ) : draft.area && activeAreaPrices ? (
@@ -776,6 +812,13 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
             </Text>
           ) : null}
 
+          {stock.error ? (
+            <View className="flex-row items-center justify-between gap-3 px-1">
+              <Text className="flex-1 text-meta text-muted dark:text-muted-dark">Stock availability could not be loaded.</Text>
+              <ActionButton label="Retry" compact secondary onPress={stock.refresh} />
+            </View>
+          ) : null}
+
           {draft.lines.map(line => {
             const lineErrors = showErrors ? validation.lines[line.productId] : undefined;
             const isCrate = line.piecesPerCrate !== null;
@@ -787,6 +830,11 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
             const settledPreview = isFinalizedEdit ? previewSettledLine(line) : null;
             const dispatchPreview = !isFinalizedEdit ? previewDispatchLine(line) : null;
             const unitText = isCrate ? formatDamageUnitLabel(line.unit, line.piecesPerCrate) : (line.unit ?? "units");
+            const available = stockLabel(line.productId, line.unit, line.piecesPerCrate);
+            const stockRow = stockByProduct.get(stockKey(line.productId, line.unit, line.piecesPerCrate));
+            const requested = dispatchPreview?.dispatchedQuantity;
+            const exceedsStock = !isEdit && stockRow && requested &&
+              (stockRow.available.startsWith("-") || !quantityAtMost(requested, stockRow.available));
             return (
               <View
                 key={line.productId}
@@ -808,6 +856,7 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                         {priceSourceLabel(line.priceSource)}
                       </Text>
                     </View>
+                    {available ? <Text selectable className="text-meta font-semibold text-muted dark:text-muted-dark" style={tabularNums}>{available}</Text> : null}
                   </View>
                   <ActionButton
                     label="Remove"
@@ -818,6 +867,12 @@ export function DispatchFormScreen({ mode, initialSale }: Props) {
                     onPress={() => removeLine(line)}
                   />
                 </View>
+
+                {exceedsStock ? (
+                  <Text accessibilityRole="alert" className="text-meta font-medium text-warning dark:text-warning-dark">
+                    Dispatched quantity exceeds available stock.
+                  </Text>
+                ) : null}
 
                 {isCrate ? (
                   <View className="gap-4">

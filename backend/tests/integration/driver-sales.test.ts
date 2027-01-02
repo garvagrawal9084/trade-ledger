@@ -394,3 +394,72 @@ test("damage handover creation and cancellation are confirmable without duplicat
   assert.equal(saleAfterCancel.body.data.items[0].handedOverQuantity, "0");
   assert.equal(saleAfterCancel.body.data.items[0].remainingDamageQuantity, "3");
 });
+
+test("stock follows saved purchases, dispatches, corrections, returns and cancellations", async () => {
+  const supplier = (await request("/suppliers", "POST", { name: "Stock supplier" })).body.data;
+  const driver = (await request("/drivers", "POST", { name: "Stock driver" })).body.data;
+  const area = (await request("/areas", "POST", { name: "Stock area" })).body.data;
+  const product = (await request("/products", "POST", {
+    name: "Stock bread", unit: "crate", piecesPerCrate: 12, defaultPurchasePriceMinor: 200, defaultSalePriceMinor: 300,
+  })).body.data;
+  assert.equal((await request("/supplier-products", "POST", {
+    supplierId: supplier.id, productId: product.id, purchasePriceMinor: 200, less: { type: "none" },
+  })).status, 201);
+
+  async function stock() {
+    const result = await request("/reports/stock");
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const rows = result.body.data.filter((row: { productId: string }) => row.productId === product.id);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].unit, "piece");
+    return rows[0];
+  }
+
+  assert.equal((await stock()).available, "0");
+  const purchaseInput = {
+    businessDate: "2026-12-30", idempotencyKey: "stock-purchase", suppliers: [{ supplierId: supplier.id, creditAppliedMinor: 0,
+      items: [{ productId: product.id, crateCount: 8, loosePieces: 4, damagedQuantity: "2", unitPriceMinor: 200,
+        less: { type: "none" }, damageCreditMinor: 0 }] }],
+  };
+  const purchase = await request("/purchases", "POST", purchaseInput);
+  assert.equal(purchase.status, 201, JSON.stringify(purchase.body));
+  assert.equal((await request("/purchases", "POST", purchaseInput)).body.data.id, purchase.body.data.id);
+  assert.deepEqual(await stock(), { productId: product.id, productName: product.name, active: true, unit: "piece",
+    purchased: "100", purchaseDamaged: "2", dispatched: "0", returned: "0", available: "98" });
+
+  const dispatchInput = { businessDate: "2026-12-30", driverId: driver.id, areaId: area.id,
+    idempotencyKey: "stock-dispatch", items: [{ productId: product.id, crateCount: 5, loosePieces: 0, saleUnitPriceMinor: 300 }] };
+  const created = await request("/driver-sales", "POST", dispatchInput);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal((await request("/driver-sales", "POST", dispatchInput)).body.data.id, created.body.data.id);
+  assert.equal((await stock()).available, "38");
+
+  const edited = await request(`/driver-sales/${created.body.data.id}`, "PATCH", {
+    ...dispatchInput, idempotencyKey: undefined, version: created.body.data.version,
+    items: [{ ...dispatchInput.items[0], loosePieces: 5 }],
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.equal((await stock()).available, "33");
+  const settled = await request(`/driver-sales/${created.body.data.id}/settle`, "POST", {
+    version: edited.body.data.version, items: [{ productId: product.id, returnedQuantity: "10", damagedQuantity: "3" }],
+  });
+  assert.equal(settled.status, 200, JSON.stringify(settled.body));
+  assert.equal((await stock()).available, "43");
+
+  const purchaseId = purchase.body.data.id;
+  const detail = (await request(`/purchases/${purchaseId}`)).body.data;
+  const corrected = await request(`/purchases/${purchaseId}`, "PATCH", {
+    version: detail.version, businessDate: purchaseInput.businessDate, reason: "Corrected count",
+    suppliers: [{ ...purchaseInput.suppliers[0], items: [{ ...purchaseInput.suppliers[0].items[0], loosePieces: 0 }] }],
+  });
+  assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+  assert.equal((await stock()).available, "39");
+  assert.equal((await request(`/purchases/${purchaseId}/cancel`, "POST", {
+    version: corrected.body.data.version, reason: "Stock test cancellation",
+  })).status, 200);
+  assert.equal((await stock()).available, "-55");
+  assert.equal((await request(`/driver-sales/${created.body.data.id}/cancel`, "POST", {
+    version: settled.body.data.version, reason: "Stock test cancellation",
+  })).status, 200);
+  assert.equal((await stock()).available, "0");
+});

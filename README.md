@@ -31,7 +31,8 @@ Products and drivers are created once and reused across daily transactions. Hist
 - Editable company discounts (LESS) and default product details.
 - Suppliers with supplier-specific product pricing and LESS terms.
 - Delivery areas with area-specific selling price overrides.
-- Search, active-status filtering, pagination, and persistent stale-while-revalidate list caching.
+- Complete master catalogs and supplier/area pricing are downloaded in 100-record batches, stored locally, and searched, filtered, and paginated on-device.
+- Catalogs refresh after five minutes while in use or when reopened, on manual refresh, and immediately after relevant master-data writes. Persisted data is scoped to the backend and pricing scope; failed refreshes retain the last catalog with an error notice.
 - Historical price snapshots to preserve past financial records.
 
 ### Purchase Management (Implemented)

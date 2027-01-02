@@ -231,3 +231,52 @@ test("cancelling a read stops a pending retry", async t => {
   await rejected;
   assert.equal(fetch.mock.callCount(), 1);
 });
+
+test("validated screen cache survives restart, and writes clear the persisted response", async t => {
+  const { configureScreenReadStorage } = await import("../src/services/api-request.ts");
+  const values = new Map();
+  const storage = {
+    read: key => values.get(key) ?? null,
+    write: (key, value) => values.set(key, value),
+    remove: key => values.delete(key),
+  };
+  invalidateScreenReads();
+  configureScreenReadStorage(storage);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: ++calls }));
+  const options = { screenCache: true };
+  const decode = body => body.data;
+  assert.equal(await requestJson(url, options, decode), 1);
+  assert.ok(values.size);
+  configureScreenReadStorage(storage);
+  assert.equal(await requestJson(url, options, decode), 1);
+  assert.equal(calls, 1);
+  await requestJson(url, { method: "PATCH", body: {} });
+  assert.equal(values.size, 0);
+  configureScreenReadStorage(storage);
+  assert.equal(await requestJson(url, options, decode), 3);
+  invalidateScreenReads();
+});
+
+test("invalid decoded responses are not persisted and bad cached schemas are fetched again", async t => {
+  const { configureScreenReadStorage } = await import("../src/services/api-request.ts");
+  const values = new Map();
+  const storage = {
+    read: key => values.get(key) ?? null,
+    write: (key, value) => values.set(key, value),
+    remove: key => values.delete(key),
+  };
+  configureScreenReadStorage(storage);
+  const options = { screenCache: true };
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: ++calls }));
+  await assert.rejects(requestJson(url, options, () => { throw new Error("invalid payload"); }), /invalid payload/);
+  assert.equal(values.size, 0);
+  assert.deepEqual(await requestJson(url, options), { data: 2 });
+  assert.equal(await requestJson(url, options, body => {
+    if (body.data === 2) throw new Error("old schema");
+    return body.data;
+  }), 3);
+  assert.equal(calls, 3);
+  invalidateScreenReads();
+});

@@ -61,6 +61,7 @@ export default function RootLayout() {
         <Stack.Screen name="reports/daily" options={{ title: "Daily summary" }} />
         <Stack.Screen name="reports/purchases" options={{ title: "Purchase report" }} />
         <Stack.Screen name="reports/sales" options={{ title: "Sales report" }} />
+        <Stack.Screen name="reports/stock" options={{ title: "Stock inventory" }} />
         <Stack.Screen name="settings/business" options={{ title: "Business & invoice details" }} />
       </Stack>
     </ThemeProvider>

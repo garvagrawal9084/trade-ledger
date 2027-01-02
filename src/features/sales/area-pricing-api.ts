@@ -66,30 +66,10 @@ export function pricesForArea(areaId: string) {
   return createMasterDataApi<AreaPrice, AreaPriceInput>("area-products", readAreaPrice, { areaId });
 }
 
-export async function loadActiveAreaPriceMap(areaId: string, signal?: AbortSignal): Promise<Map<string, number>> {
+export async function loadActiveAreaPriceMap(areaId: string, signal?: AbortSignal, force = false): Promise<Map<string, number>> {
   const api = pricesForArea(areaId);
-  const prices = new Map<string, number>();
-  const loadPage = (page: number) => api.list({ search: "", status: "active", page, limit: 100 }, signal);
-  const first = await loadPage(1);
-  const addPage = (response: typeof first) => {
-    for (const item of response.data) {
-      prices.set(item.productId, item.salePriceMinor);
-    }
-  };
-  if (signal?.aborted) return prices;
-  addPage(first);
-  let totalPages = first.pagination.totalPages;
-
-  // Fetch additional catalog pages concurrently, with a bounded number of requests.
-  for (let page = 2; page <= totalPages;) {
-    const pages = Array.from({ length: Math.min(4, totalPages - page + 1) }, (_, index) => page + index);
-    const responses = await Promise.all(pages.map(loadPage));
-    if (signal?.aborted) return prices;
-    for (const response of responses) {
-      addPage(response);
-      totalPages = Math.max(totalPages, response.pagination.totalPages);
-    }
-    page += pages.length;
-  }
-  return prices;
+  // Catalog loading already batches network pages. The requested page below is
+  // sliced from the local snapshot, so all active prices can be read at once.
+  const result = await api.list({ search: "", status: "active", page: 1, limit: Number.MAX_SAFE_INTEGER }, signal, force);
+  return new Map(result.data.map(item => [item.productId, item.salePriceMinor]));
 }
